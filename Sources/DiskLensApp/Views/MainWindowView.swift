@@ -4,7 +4,6 @@ import SwiftUI
 
 struct MainWindowView: View {
     @ObservedObject var viewModel: AppViewModel
-    @State private var showGlassPopover = false
 
     var body: some View {
         ZStack {
@@ -52,23 +51,6 @@ struct MainWindowView: View {
             // Top bar aligned with macOS traffic lights
             HStack(spacing: 6) {
                 Spacer()
-
-                Button(action: { showGlassPopover.toggle() }) {
-                    Image(systemName: "circle.lefthalf.fill")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundColor(viewModel.glassEffectEnabled ? NativeTheme.accent : NativeTheme.secondaryText)
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(showGlassPopover ? NativeTheme.accentSoft : Color.clear)
-                        )
-                }
-                .buttonStyle(PlainButtonStyle())
-                .help("快速调节毛玻璃透明度")
-                .popover(isPresented: $showGlassPopover, arrowEdge: .bottom) {
-                    quickGlassPopover
-                        .environment(\.glassAppearance, viewModel.glassAppearance)
-                }
 
                 Button(action: { viewModel.showSettingsSheet = true }) {
                     Image(systemName: "gearshape")
@@ -199,60 +181,6 @@ struct MainWindowView: View {
             GlassSurfaceBackground(role: .sidebar)
                 .edgesIgnoringSafeArea(.top)
         )
-    }
-
-    private var quickGlassPopover: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text("毛玻璃特效")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(NativeTheme.primaryText)
-                Spacer()
-                Text("\(viewModel.glassAppearance.effectivePercent)%")
-                    .font(NativeTheme.monospacedDigit(size: 11, weight: .semibold))
-                    .foregroundColor(NativeTheme.accent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(NativeTheme.accentSoft)
-                    )
-            }
-
-            Toggle(
-                "启用窗口透明模糊",
-                isOn: Binding(
-                    get: { viewModel.glassEffectEnabled },
-                    set: { viewModel.setGlassEffectEnabled($0) }
-                )
-            )
-            .toggleStyle(CheckboxToggleStyle())
-            .font(.system(size: 12))
-
-            VStack(spacing: 3) {
-                Slider(
-                    value: Binding(
-                        get: { viewModel.glassTransparencyPercent },
-                        set: { viewModel.setGlassTransparency($0) }
-                    ),
-                    in: 0...100,
-                    step: 1
-                )
-
-                HStack {
-                    Text("0% 实色")
-                    Spacer()
-                    Text("65%")
-                    Spacer()
-                    Text("100% 极透")
-                }
-                .font(NativeTheme.monospacedDigit(size: 10))
-                .foregroundColor(NativeTheme.tertiaryText)
-            }
-        }
-        .padding(12)
-        .frame(width: 236)
-        .background(GlassSurfaceBackground(role: .popover))
     }
 
     @ViewBuilder

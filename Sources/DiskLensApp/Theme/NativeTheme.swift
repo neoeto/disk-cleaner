@@ -2,9 +2,157 @@ import AppKit
 import CleanerKit
 import SwiftUI
 
+enum GlassBackdropKind: String {
+    case none
+    case geometricBlocks
+    case diffusedBlobs
+}
+
+enum GlassBackdropPreset: String, CaseIterable, Identifiable {
+    case none
+
+    // 几何纯色拼块 (4套)
+    case bauhausBlocks
+    case nordicBlocks
+    case sunsetBlocks
+    case morandiBlocks
+
+    // 柔焦弥散色块 (4套)
+    case duskGlow
+    case sonomaLagoon
+    case auroraForest
+    case pastelMist
+
+    var id: String { rawValue }
+
+    var kind: GlassBackdropKind {
+        switch self {
+        case .none:
+            return .none
+        case .bauhausBlocks, .nordicBlocks, .sunsetBlocks, .morandiBlocks:
+            return .geometricBlocks
+        case .duskGlow, .sonomaLagoon, .auroraForest, .pastelMist:
+            return .diffusedBlobs
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .none: return "纯透视"
+        case .bauhausBlocks: return "包豪斯拼块"
+        case .nordicBlocks: return "北欧冷调块"
+        case .sunsetBlocks: return "落日几何块"
+        case .morandiBlocks: return "莫兰迪色块"
+        case .duskGlow: return "晚霞暮色"
+        case .sonomaLagoon: return "湖光青岚"
+        case .auroraForest: return "极光森屿"
+        case .pastelMist: return "柔光奶杏"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .none: return "仅透视桌面壁纸"
+        case .bauhausBlocks, .nordicBlocks, .sunsetBlocks, .morandiBlocks:
+            return "多纯色随机几何拼块"
+        case .duskGlow, .sonomaLagoon, .auroraForest, .pastelMist:
+            return "多纯色随机柔焦弥散"
+        }
+    }
+
+    var colors: [Color] {
+        switch self {
+        case .none:
+            return []
+        case .bauhausBlocks:
+            return [
+                Color(red: 0.15, green: 0.39, blue: 0.92),
+                Color(red: 0.94, green: 0.27, blue: 0.27),
+                Color(red: 0.96, green: 0.62, blue: 0.04),
+                Color(red: 0.99, green: 0.90, blue: 0.54),
+                Color(red: 0.31, green: 0.27, blue: 0.90)
+            ]
+        case .nordicBlocks:
+            return [
+                Color(red: 0.22, green: 0.74, blue: 0.97),
+                Color(red: 0.39, green: 0.45, blue: 0.55),
+                Color(red: 0.18, green: 0.83, blue: 0.75),
+                Color(red: 0.20, green: 0.83, blue: 0.60),
+                Color(red: 0.23, green: 0.51, blue: 0.96)
+            ]
+        case .sunsetBlocks:
+            return [
+                Color(red: 0.98, green: 0.44, blue: 0.52),
+                Color(red: 0.98, green: 0.45, blue: 0.09),
+                Color(red: 0.55, green: 0.36, blue: 0.96),
+                Color(red: 0.93, green: 0.28, blue: 0.60),
+                Color(red: 0.98, green: 0.75, blue: 0.14)
+            ]
+        case .morandiBlocks:
+            return [
+                Color(red: 0.85, green: 0.65, blue: 0.69),
+                Color(red: 0.61, green: 0.69, blue: 0.53),
+                Color(red: 0.56, green: 0.66, blue: 0.78),
+                Color(red: 0.83, green: 0.71, blue: 0.60),
+                Color(red: 0.65, green: 0.60, blue: 0.72)
+            ]
+        case .duskGlow:
+            return [
+                Color(red: 1.00, green: 0.46, blue: 0.36),
+                Color(red: 0.55, green: 0.36, blue: 0.96),
+                Color(red: 0.93, green: 0.28, blue: 0.60),
+                Color(red: 0.23, green: 0.51, blue: 0.96)
+            ]
+        case .sonomaLagoon:
+            return [
+                Color(red: 0.18, green: 0.83, blue: 0.75),
+                Color(red: 0.22, green: 0.74, blue: 0.97),
+                Color(red: 0.15, green: 0.39, blue: 0.92),
+                Color(red: 0.06, green: 0.73, blue: 0.51)
+            ]
+        case .auroraForest:
+            return [
+                Color(red: 0.06, green: 0.73, blue: 0.51),
+                Color(red: 0.23, green: 0.51, blue: 0.96),
+                Color(red: 0.39, green: 0.40, blue: 0.95),
+                Color(red: 0.02, green: 0.71, blue: 0.83)
+            ]
+        case .pastelMist:
+            return [
+                Color(red: 0.99, green: 0.73, blue: 0.45),
+                Color(red: 0.65, green: 0.55, blue: 0.98),
+                Color(red: 0.49, green: 0.83, blue: 0.99),
+                Color(red: 0.98, green: 0.66, blue: 0.83)
+            ]
+        }
+    }
+
+    static var geometricPresets: [GlassBackdropPreset] {
+        [.bauhausBlocks, .nordicBlocks, .sunsetBlocks, .morandiBlocks]
+    }
+
+    static var diffusedPresets: [GlassBackdropPreset] {
+        [.duskGlow, .sonomaLagoon, .auroraForest, .pastelMist]
+    }
+}
+
 struct GlassAppearance: Equatable {
     let isEnabled: Bool
     let transparencyPercent: Double
+    let backdropPreset: GlassBackdropPreset
+    let backdropSeed: Int
+
+    init(
+        isEnabled: Bool,
+        transparencyPercent: Double,
+        backdropPreset: GlassBackdropPreset = .none,
+        backdropSeed: Int = 42
+    ) {
+        self.isEnabled = isEnabled
+        self.transparencyPercent = transparencyPercent
+        self.backdropPreset = backdropPreset
+        self.backdropSeed = backdropSeed
+    }
 
     var effectivePercent: Int {
         isEnabled ? Int(round(min(100, max(0, transparencyPercent)))) : 0
@@ -16,6 +164,14 @@ struct GlassAppearance: Equatable {
 
     var isGlassActive: Bool {
         normalized > 0.001
+    }
+
+    var hasColorBackdrop: Bool {
+        isGlassActive && backdropPreset != .none
+    }
+
+    var backdropIntensity: Double {
+        isGlassActive ? (0.30 + normalized * 0.55) : 0.0
     }
 
     var canvasTintAlpha: Double {

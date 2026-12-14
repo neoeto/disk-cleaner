@@ -43,6 +43,23 @@ final class KeyableOutlineView: NSOutlineView {
         }
         super.keyDown(with: event)
     }
+
+    func syncColumnWidths() {
+        let containerWidth = enclosingScrollView?.contentView.bounds.width ?? bounds.width
+        guard containerWidth > 120,
+              let checkCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("check")),
+              let nameCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("name")),
+              let sizeCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("size")) else {
+            return
+        }
+        let targetNameWidth = max(
+            nameCol.minWidth,
+            floor(containerWidth - checkCol.width - sizeCol.width - intercellSpacing.width * 3 - 8)
+        )
+        if abs(nameCol.width - targetNameWidth) > 1.0 {
+            nameCol.width = targetNameWidth
+        }
+    }
 }
 
 struct FileOutlineView: NSViewRepresentable {
@@ -78,22 +95,26 @@ struct FileOutlineView: NSViewRepresentable {
         outline.backgroundColor = .clear
         outline.usesAlternatingRowBackgroundColors = false
         outline.floatsGroupRows = false
+        outline.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
 
         let checkCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("check"))
         checkCol.width = 24
         checkCol.minWidth = 24
         checkCol.maxWidth = 24
+        checkCol.resizingMask = []
         outline.addTableColumn(checkCol)
 
         let nameCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name"))
-        nameCol.minWidth = 180
+        nameCol.minWidth = 140
+        nameCol.maxWidth = 10_000
         nameCol.resizingMask = .autoresizingMask
         outline.addTableColumn(nameCol)
 
         let sizeCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("size"))
-        sizeCol.width = 96
-        sizeCol.minWidth = 84
-        sizeCol.maxWidth = 120
+        sizeCol.width = 74
+        sizeCol.minWidth = 70
+        sizeCol.maxWidth = 78
+        sizeCol.resizingMask = []
         outline.addTableColumn(sizeCol)
 
         outline.outlineTableColumn = nameCol
@@ -114,7 +135,12 @@ struct FileOutlineView: NSViewRepresentable {
         outline.menu = menu
 
         scrollView.documentView = outline
+        scrollView.contentView.postsFrameChangedNotifications = true
         context.coordinator.outlineView = outline
+        context.coordinator.observeClipViewFrame(scrollView.contentView)
+        DispatchQueue.main.async {
+            outline.syncColumnWidths()
+        }
         return scrollView
     }
 
@@ -140,11 +166,15 @@ struct FileOutlineView: NSViewRepresentable {
             outline.reloadData(forRowIndexes: IndexSet(integersIn: 0..<outline.numberOfRows),
                                columnIndexes: IndexSet(integersIn: 0..<outline.numberOfColumns))
         }
+        DispatchQueue.main.async {
+            outline.syncColumnWidths()
+        }
     }
 
     final class Coordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
         var parent: FileOutlineView
         weak var outlineView: KeyableOutlineView?
+        private var frameObserver: NSObjectProtocol?
 
         var snapshot: FileTreeSnapshot?
         var focusedNodeID: NodeID = 0
@@ -155,6 +185,25 @@ struct FileOutlineView: NSViewRepresentable {
 
         init(parent: FileOutlineView) {
             self.parent = parent
+        }
+
+        deinit {
+            if let observer = frameObserver {
+                NotificationCenter.default.removeObserver(observer)
+            }
+        }
+
+        func observeClipViewFrame(_ clipView: NSClipView) {
+            if let existing = frameObserver {
+                NotificationCenter.default.removeObserver(existing)
+            }
+            frameObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: clipView,
+                queue: .main
+            ) { [weak self] _ in
+                self?.outlineView?.syncColumnWidths()
+            }
         }
 
         func handleHoverRow(_ row: Int) {
@@ -251,17 +300,12 @@ struct FileOutlineView: NSViewRepresentable {
 
             if colID == "size" {
                 let id = NSUserInterfaceItemIdentifier("SizeCell")
-                let label = (outlineView.makeView(withIdentifier: id, owner: self) as? NSTextField) ?? {
-                    let tf = NSTextField(labelWithString: "")
-                    tf.identifier = id
-                    tf.alignment = .right
-                    tf.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-                    tf.textColor = .labelColor
-                    return tf
-                }()
-                label.stringValue = node.isDataless ? "云端占位" : ByteFormatting.format(node.size(using: sizeMetric))
-                label.textColor = node.isDataless ? .tertiaryLabelColor : .labelColor
-                return label
+                let cell = (outlineView.makeView(withIdentifier: id, owner: self) as? SizeCellView) ?? SizeCellView(identifier: id)
+                cell.configure(
+                    text: node.isDataless ? "云端占位" : ByteFormatting.format(node.size(using: sizeMetric)),
+                    isDataless: node.isDataless
+                )
+                return cell
             }
 
             return nil
@@ -410,7 +454,7 @@ private final class NameBarCellView: NSView {
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 3),
 
             trackView.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
-            trackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            trackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             trackView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
             trackView.heightAnchor.constraint(equalToConstant: 3.5),
 
@@ -443,5 +487,34 @@ private final class NameBarCellView: NSView {
         updated.isActive = true
         fillWidthConstraint = updated
         _ = isHovered
+    }
+}
+
+private final class SizeCellView: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init(identifier: NSUserInterfaceItemIdentifier) {
+        super.init(frame: .zero)
+        self.identifier = identifier
+        label.alignment = .right
+        label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(text: String, isDataless: Bool) {
+        label.stringValue = text
+        label.textColor = isDataless ? .tertiaryLabelColor : .labelColor
     }
 }

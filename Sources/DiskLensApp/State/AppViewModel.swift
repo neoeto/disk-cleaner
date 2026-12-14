@@ -164,6 +164,12 @@ final class AppViewModel: ObservableObject {
     @Published var glassTransparencyPercent: Double {
         didSet { UserDefaults.standard.set(glassTransparencyPercent, forKey: Self.glassTransparencyKey) }
     }
+    @Published var glassBackdropPreset: GlassBackdropPreset {
+        didSet { UserDefaults.standard.set(glassBackdropPreset.rawValue, forKey: Self.glassBackdropPresetKey) }
+    }
+    @Published var glassBackdropSeed: Int {
+        didSet { UserDefaults.standard.set(glassBackdropSeed, forKey: Self.glassBackdropSeedKey) }
+    }
     @Published var activeSheet: ActiveSheet?
 
     // Auto-update state
@@ -192,6 +198,8 @@ final class AppViewModel: ObservableObject {
     private static let skippedUpdateKey = "DiskLens.skippedUpdateVersion"
     private static let glassEnabledKey = "DiskLens.glassEffectEnabled"
     private static let glassTransparencyKey = "DiskLens.glassTransparencyPercent"
+    private static let glassBackdropPresetKey = "DiskLens.glassBackdropPreset"
+    private static let glassBackdropSeedKey = "DiskLens.glassBackdropSeed"
 
     private let volumeService = VolumeService()
     private let permissionService = PermissionService()
@@ -239,6 +247,14 @@ final class AppViewModel: ObservableObject {
             let savedGlassPct = UserDefaults.standard.double(forKey: Self.glassTransparencyKey)
             self.glassTransparencyPercent = min(100, max(0, savedGlassPct))
         }
+        if let rawPreset = UserDefaults.standard.string(forKey: Self.glassBackdropPresetKey),
+           let preset = GlassBackdropPreset(rawValue: rawPreset) {
+            self.glassBackdropPreset = preset
+        } else {
+            self.glassBackdropPreset = .none
+        }
+        let savedSeed = UserDefaults.standard.integer(forKey: Self.glassBackdropSeedKey)
+        self.glassBackdropSeed = savedSeed > 0 ? savedSeed : 42
 
         refreshVolumes()
         checkPermissions()
@@ -247,7 +263,20 @@ final class AppViewModel: ObservableObject {
     }
 
     var glassAppearance: GlassAppearance {
-        GlassAppearance(isEnabled: glassEffectEnabled, transparencyPercent: glassTransparencyPercent)
+        GlassAppearance(
+            isEnabled: glassEffectEnabled,
+            transparencyPercent: glassTransparencyPercent,
+            backdropPreset: glassBackdropPreset,
+            backdropSeed: glassBackdropSeed
+        )
+    }
+
+    func randomizeGlassBackdrop() {
+        var next = Int.random(in: 1...999_999)
+        if next == glassBackdropSeed {
+            next = (glassBackdropSeed % 999_999) + 1
+        }
+        glassBackdropSeed = next
     }
 
     func setGlassTransparency(_ percent: Double) {

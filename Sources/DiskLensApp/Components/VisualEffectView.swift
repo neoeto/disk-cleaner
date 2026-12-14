@@ -45,6 +45,149 @@ enum GlassSurfaceRole {
     case popover
 }
 
+private struct SeededRandomGenerator {
+    private var state: UInt64
+
+    init(seed: UInt64) {
+        self.state = seed == 0 ? 0x9E3779B97F4A7C15 : seed
+    }
+
+    mutating func nextUInt64() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+
+    mutating func nextUnit() -> CGFloat {
+        let value = nextUInt64() >> 11
+        return CGFloat(value) / CGFloat(1 << 53)
+    }
+
+    mutating func nextRange(_ lower: CGFloat, _ upper: CGFloat) -> CGFloat {
+        lower + (upper - lower) * nextUnit()
+    }
+}
+
+private struct ColorBlockSpec: Identifiable {
+    let id: Int
+    let color: Color
+    let xFraction: CGFloat
+    let yFraction: CGFloat
+    let widthFraction: CGFloat
+    let heightFraction: CGFloat
+    let cornerRadius: CGFloat
+    let rotationDegrees: Double
+    let opacity: Double
+}
+
+struct RandomColorBlocksView: View {
+    let preset: GlassBackdropPreset
+    let seed: Int
+    let intensity: Double
+
+    var body: some View {
+        let palette = preset.colors
+        let specs = buildSpecs(palette: palette)
+
+        GeometryReader { geo in
+            ZStack {
+                ForEach(specs) { spec in
+                    if preset.kind == .geometricBlocks {
+                        RoundedRectangle(cornerRadius: spec.cornerRadius, style: .continuous)
+                            .fill(spec.color.opacity(spec.opacity))
+                            .frame(
+                                width: geo.size.width * spec.widthFraction,
+                                height: geo.size.height * spec.heightFraction
+                            )
+                            .rotationEffect(.degrees(spec.rotationDegrees))
+                            .position(
+                                x: geo.size.width * spec.xFraction,
+                                y: geo.size.height * spec.yFraction
+                            )
+                    } else if preset.kind == .diffusedBlobs {
+                        Ellipse()
+                            .fill(spec.color.opacity(spec.opacity))
+                            .frame(
+                                width: geo.size.width * spec.widthFraction,
+                                height: geo.size.height * spec.heightFraction
+                            )
+                            .rotationEffect(.degrees(spec.rotationDegrees))
+                            .position(
+                                x: geo.size.width * spec.xFraction,
+                                y: geo.size.height * spec.yFraction
+                            )
+                    }
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .blur(radius: preset.kind == .geometricBlocks ? 14 : 46)
+            .opacity(intensity)
+            .drawingGroup()
+            .clipped()
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func buildSpecs(palette: [Color]) -> [ColorBlockSpec] {
+        guard !palette.isEmpty, preset.kind != .none else { return [] }
+
+        var presetHash: UInt64 = 14695981039346656037
+        for byte in preset.rawValue.utf8 {
+            presetHash ^= UInt64(byte)
+            presetHash &*= 1099511628211
+        }
+        var rng = SeededRandomGenerator(seed: UInt64(bitPattern: Int64(seed)) ^ presetHash)
+
+        let count = preset.kind == .geometricBlocks ? 10 : 8
+        var items: [ColorBlockSpec] = []
+        items.reserveCapacity(count)
+
+        for idx in 0..<count {
+            let color = palette[(idx + Int(rng.nextUInt64() % UInt64(palette.count))) % palette.count]
+            let xFrac = rng.nextRange(0.06, 0.94)
+            let yFrac = rng.nextRange(0.06, 0.94)
+
+            if preset.kind == .geometricBlocks {
+                let wFrac = rng.nextRange(0.28, 0.56)
+                let hFrac = rng.nextRange(0.26, 0.54)
+                let radius = rng.nextRange(14, 32)
+                let angle = Double(rng.nextRange(-22, 22))
+                let alpha = Double(rng.nextRange(0.72, 0.96))
+                items.append(ColorBlockSpec(
+                    id: idx,
+                    color: color,
+                    xFraction: xFrac,
+                    yFraction: yFrac,
+                    widthFraction: wFrac,
+                    heightFraction: hFrac,
+                    cornerRadius: radius,
+                    rotationDegrees: angle,
+                    opacity: alpha
+                ))
+            } else {
+                let wFrac = rng.nextRange(0.44, 0.78)
+                let hFrac = rng.nextRange(0.44, 0.78)
+                let angle = Double(rng.nextRange(-35, 35))
+                let alpha = Double(rng.nextRange(0.68, 0.95))
+                items.append(ColorBlockSpec(
+                    id: idx,
+                    color: color,
+                    xFraction: xFrac,
+                    yFraction: yFrac,
+                    widthFraction: wFrac,
+                    heightFraction: hFrac,
+                    cornerRadius: 0,
+                    rotationDegrees: angle,
+                    opacity: alpha
+                ))
+            }
+        }
+        return items
+    }
+}
+
 struct GlassSurfaceBackground: View {
     @Environment(\.glassAppearance) private var glass
     let role: GlassSurfaceRole
@@ -54,14 +197,38 @@ struct GlassSurfaceBackground: View {
             ZStack {
                 VisualEffectView(
                     material: material,
-                    blendingMode: .behindWindow,
+                    blendingMode: baseBlendingMode,
                     state: .active
                 )
+                if usesBackdropLayer && glass.hasColorBackdrop {
+                    RandomColorBlocksView(
+                        preset: glass.backdropPreset,
+                        seed: glass.backdropSeed,
+                        intensity: glass.backdropIntensity
+                    )
+                    VisualEffectView(
+                        material: .hudWindow,
+                        blendingMode: .withinWindow,
+                        state: .active
+                    )
+                    .opacity(0.45)
+                }
                 tintColor
             }
         } else {
             solidColor
         }
+    }
+
+    private var usesBackdropLayer: Bool {
+        role == .windowCanvas || role == .modalSheet
+    }
+
+    private var baseBlendingMode: NSVisualEffectView.BlendingMode {
+        if !usesBackdropLayer && role != .popover && glass.hasColorBackdrop {
+            return .withinWindow
+        }
+        return .behindWindow
     }
 
     private var material: NSVisualEffectView.Material {
