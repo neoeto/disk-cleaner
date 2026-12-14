@@ -28,11 +28,11 @@ struct CleanHistoryView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(NativeTheme.card)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(GlassSurfaceBackground(role: .headerBar))
 
-            Divider()
+            GlassDivider()
 
             if viewModel.auditEntries.isEmpty {
                 VStack(spacing: 10) {
@@ -64,7 +64,7 @@ struct CleanHistoryView: View {
                                             .foregroundColor(NativeTheme.secondaryText)
                                             .padding(.horizontal, 6)
                                             .padding(.vertical, 1)
-                                            .background(RoundedRectangle(cornerRadius: 4).fill(NativeTheme.canvas))
+                                            .background(RoundedRectangle(cornerRadius: 4).fill(NativeTheme.glassSubSurface))
                                     }
                                     Text("\(Self.dateFormatter.string(from: entry.timestamp)) · \(entry.path)")
                                         .font(.system(size: 11))
@@ -84,16 +84,16 @@ struct CleanHistoryView: View {
                                     .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
                                     .foregroundColor(NativeTheme.primaryText)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            Divider()
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            GlassDivider()
                         }
                     }
                     .styleACard(padding: 6)
-                    .padding(18)
+                    .padding(12)
                 }
             }
         }
-        .background(NativeTheme.canvas)
+        .background(Color.clear)
     }
 }

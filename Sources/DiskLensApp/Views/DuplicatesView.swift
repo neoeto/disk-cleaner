@@ -16,7 +16,7 @@ struct DuplicatesView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            GlassDivider()
 
             if viewModel.isScanningDuplicates {
                 scanningView
@@ -28,7 +28,7 @@ struct DuplicatesView: View {
                 resultsView
             }
         }
-        .background(NativeTheme.canvas)
+        .background(Color.clear)
     }
 
     private var headerBar: some View {
@@ -72,17 +72,17 @@ struct DuplicatesView: View {
                 .buttonStyle(PrimaryAccentButtonStyle())
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(NativeTheme.card)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
     }
 
     private var resultsView: some View {
         let totalReclaimable = viewModel.duplicateGroups.reduce(Int64(0)) { $0 + $1.reclaimableBytes }
         return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
                 // Summary Strip
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("发现 \(viewModel.duplicateGroups.count) 组完全一致的重复文件")
                             .font(.system(size: 13.5, weight: .semibold))
@@ -97,13 +97,13 @@ struct DuplicatesView: View {
                     }
                     .buttonStyle(PrimaryAccentButtonStyle())
                 }
-                .styleACard(padding: 14)
+                .styleACard(padding: 11)
 
                 ForEach(viewModel.duplicateGroups) { group in
                     duplicateGroupCard(group)
                 }
             }
-            .padding(18)
+            .padding(12)
         }
     }
 
@@ -111,7 +111,7 @@ struct DuplicatesView: View {
         let isExpanded = expandedGroupIDs.contains(group.id) || viewModel.duplicateGroups.count <= 8
         let representativeName = group.files.first?.name ?? "重复文件"
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 if let firstURL = group.files.first?.url {
                     Image(nsImage: NSWorkspace.shared.icon(forFile: firstURL.path))
@@ -150,15 +150,15 @@ struct DuplicatesView: View {
             }
 
             if isExpanded {
-                Divider()
-                VStack(spacing: 6) {
+                GlassDivider()
+                VStack(spacing: 4) {
                     ForEach(group.files) { entry in
                         duplicateFileRow(entry)
                     }
                 }
             }
         }
-        .styleACard(padding: 14)
+        .styleACard(padding: 11)
     }
 
     private func duplicateFileRow(_ entry: DuplicateFileEntry) -> some View {
@@ -231,8 +231,7 @@ struct DuplicatesView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             }
-            .padding(28)
-            .styleACard()
+            .styleACard(padding: 20)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

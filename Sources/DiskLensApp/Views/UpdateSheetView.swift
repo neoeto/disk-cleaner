@@ -13,7 +13,7 @@ struct UpdateSheetView: View {
     }()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             if let release = viewModel.availableUpdate {
                 HStack(spacing: 12) {
                     ZStack {
@@ -43,7 +43,7 @@ struct UpdateSheetView: View {
                     Spacer()
                 }
 
-                Divider()
+                GlassDivider()
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("更新说明")
@@ -60,11 +60,11 @@ struct UpdateSheetView: View {
                     .frame(height: 150)
                     .background(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(NativeTheme.canvas)
+                            .fill(NativeTheme.glassSubSurface)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(NativeTheme.hairline, lineWidth: 1)
+                            .stroke(NativeTheme.glassBorder, lineWidth: 1)
                     )
                 }
 
@@ -142,8 +142,9 @@ struct UpdateSheetView: View {
                 .padding(.vertical, 20)
             }
         }
-        .padding(20)
-        .frame(width: 480)
-        .background(NativeTheme.card)
+        .padding(16)
+        .frame(width: 470)
+        .background(GlassSurfaceBackground(role: .modalSheet))
+        .background(GlassSheetWindowConfigurator())
     }
 }

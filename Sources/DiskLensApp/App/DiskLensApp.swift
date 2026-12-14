@@ -58,6 +58,12 @@ final class DiskLensAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         if self.mainWindow !== window {
             self.mainWindow = window
             window.delegate = self
+            window.titlebarAppearsTransparent = true
+            window.titleVisibility = .hidden
+            window.styleMask.insert(.fullSizeContentView)
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.isMovableByWindowBackground = false
         }
     }
 

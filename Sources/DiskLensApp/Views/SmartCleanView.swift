@@ -15,10 +15,10 @@ struct SmartCleanView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            GlassDivider()
 
             if viewModel.isScanningJunk {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Spacer()
                     ProgressView()
                     Text("正在检查缓存、日志与过期安装包...")
@@ -28,7 +28,7 @@ struct SmartCleanView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewModel.junkCandidates.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Spacer()
                     Image(systemName: "sparkles")
                         .font(.system(size: 34, weight: .light))
@@ -44,7 +44,7 @@ struct SmartCleanView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 10) {
                         ForEach(primaryCategories, id: \.self) { category in
                             let items = viewModel.junkCandidates.filter { $0.category == category }
                             if !items.isEmpty {
@@ -58,11 +58,11 @@ struct SmartCleanView: View {
                             advancedDeveloperCard(items: devItems)
                         }
                     }
-                    .padding(20)
+                    .padding(12)
                 }
             }
         }
-        .background(NativeTheme.canvas)
+        .background(Color.clear)
         .onAppear {
             if viewModel.junkCandidates.isEmpty && !viewModel.isScanningJunk {
                 viewModel.scanJunk()
@@ -95,19 +95,19 @@ struct SmartCleanView: View {
             .buttonStyle(SecondaryButtonStyle())
             .disabled(viewModel.isScanningJunk)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(NativeTheme.card)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(GlassSurfaceBackground(role: .headerBar))
     }
 
     private func categoryCard(category: CleanCategoryID, items: [CleanCandidate]) -> some View {
         let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
         let risk = items.first?.riskLevel ?? .safe
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(category.title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13.5, weight: .semibold))
                     .foregroundColor(NativeTheme.primaryText)
                 Text(risk.displayName)
                     .font(.system(size: 10.5, weight: .medium))
@@ -128,20 +128,20 @@ struct SmartCleanView: View {
                 .font(.system(size: 11.5))
                 .foregroundColor(NativeTheme.secondaryText)
 
-            Divider()
+            GlassDivider()
 
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 ForEach(items) { item in
                     candidateRow(item)
                 }
             }
         }
-        .styleACard()
+        .styleACard(padding: 12)
     }
 
     private func advancedDeveloperCard(items: [CleanCandidate]) -> some View {
         let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             Button(action: { viewModel.showAdvancedDeveloperClean.toggle() }) {
                 HStack {
                     Text(CleanCategoryID.advancedDeveloper.title)
@@ -159,15 +159,15 @@ struct SmartCleanView: View {
             .buttonStyle(PlainButtonStyle())
 
             if viewModel.showAdvancedDeveloperClean {
-                Divider()
-                VStack(spacing: 6) {
+                GlassDivider()
+                VStack(spacing: 4) {
                     ForEach(items) { item in
                         candidateRow(item)
                     }
                 }
             }
         }
-        .styleACard()
+        .styleACard(padding: 12)
     }
 
     private func candidateRow(_ item: CleanCandidate) -> some View {

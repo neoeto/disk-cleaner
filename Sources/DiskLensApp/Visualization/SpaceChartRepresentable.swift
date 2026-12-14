@@ -19,6 +19,7 @@ struct SpaceChartRepresentable: NSViewRepresentable {
     let focusedNodeID: NodeID
     let sizeMetric: SizeMetric
     let hoveredNodeID: NodeID?
+    let glassAppearance: GlassAppearance
 
     let onHover: (NodeID?) -> Void
     let onDrillDown: (NodeID) -> Void
@@ -74,6 +75,8 @@ struct SpaceChartRepresentable: NSViewRepresentable {
             sunburst.sizeMetric = sizeMetric
         }
         sunburst.hoveredNodeID = hoveredNodeID
+        sunburst.isGlassActive = glassAppearance.isGlassActive
+        sunburst.glassCardAlpha = CGFloat(glassAppearance.cardTintAlpha)
 
         if treemap.snapshot !== snapshot || treemap.focusedNodeID != focusedNodeID || treemap.sizeMetric != sizeMetric {
             treemap.snapshot = snapshot

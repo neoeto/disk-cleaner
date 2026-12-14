@@ -7,7 +7,7 @@ struct SpaceAnalyzerView: View {
     var body: some View {
         VStack(spacing: 0) {
             analyzerControlBar
-            Divider()
+            GlassDivider()
 
             if viewModel.isScanning {
                 scanningStateView
@@ -19,7 +19,7 @@ struct SpaceAnalyzerView: View {
                 emptyStateView
             }
         }
-        .background(NativeTheme.canvas)
+        .background(Color.clear)
     }
 
     private var analyzerControlBar: some View {
@@ -69,9 +69,9 @@ struct SpaceAnalyzerView: View {
             .buttonStyle(PrimaryAccentButtonStyle())
             .disabled(viewModel.isScanning)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(NativeTheme.card)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
     }
 
     private var breadcrumbBar: some View {
@@ -131,6 +131,7 @@ struct SpaceAnalyzerView: View {
                     focusedNodeID: viewModel.focusedNodeID,
                     sizeMetric: viewModel.sizeMetric,
                     hoveredNodeID: viewModel.hoveredNodeID,
+                    glassAppearance: viewModel.glassAppearance,
                     onHover: { id in viewModel.hoveredNodeID = id },
                     onDrillDown: { id in viewModel.drillDown(to: id) },
                     onDrillUp: { viewModel.drillUp() },
@@ -140,7 +141,7 @@ struct SpaceAnalyzerView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                Divider()
+                GlassDivider()
 
                 HStack {
                     let focusedBytes = snapshot.node(for: viewModel.focusedNodeID)?.size(using: viewModel.sizeMetric) ?? 0
@@ -153,12 +154,12 @@ struct SpaceAnalyzerView: View {
                         .foregroundColor(NativeTheme.tertiaryText)
                 }
             }
-            .styleACard(padding: 14)
-            .padding(14)
+            .styleACard(padding: 11)
+            .padding(10)
             .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
 
             // Right Virtualized File OutlineView
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     let focusedName = snapshot.node(for: viewModel.focusedNodeID)?.name ?? "目录"
                     let childCount = snapshot.node(for: viewModel.focusedNodeID)?.childCount ?? 0
@@ -172,7 +173,7 @@ struct SpaceAnalyzerView: View {
                 }
                 .padding(.horizontal, 4)
 
-                Divider()
+                GlassDivider()
 
                 FileOutlineView(
                     snapshot: snapshot,
@@ -188,8 +189,8 @@ struct SpaceAnalyzerView: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .styleACard(padding: 12)
-            .padding([.top, .bottom, .trailing], 14)
+            .styleACard(padding: 10)
+            .padding([.top, .bottom, .trailing], 10)
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -222,8 +223,7 @@ struct SpaceAnalyzerView: View {
                 .buttonStyle(SecondaryButtonStyle())
                 .padding(.top, 4)
             }
-            .padding(28)
-            .styleACard()
+            .styleACard(padding: 20)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

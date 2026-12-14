@@ -11,10 +11,10 @@ struct AppsManagerView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            Divider()
+            GlassDivider()
 
             if viewModel.isScanningApps {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Spacer()
                     ProgressView()
                     Text("正在清点已安装应用与关联残留数据...")
@@ -31,7 +31,7 @@ struct AppsManagerView: View {
                 }
             }
         }
-        .background(NativeTheme.canvas)
+        .background(Color.clear)
         .onAppear {
             if viewModel.installedApps.isEmpty && viewModel.orphanLeftovers.isEmpty && !viewModel.isScanningApps {
                 viewModel.scanApps()
@@ -69,11 +69,11 @@ struct AppsManagerView: View {
             .padding(.vertical, 5)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(NativeTheme.canvas)
+                    .fill(NativeTheme.glassSubSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(NativeTheme.hairline, lineWidth: 1)
+                    .stroke(NativeTheme.glassBorder, lineWidth: 1)
             )
             .frame(maxWidth: 280)
 
@@ -98,9 +98,9 @@ struct AppsManagerView: View {
             .buttonStyle(SecondaryButtonStyle())
             .disabled(viewModel.isScanningApps)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(NativeTheme.card)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
     }
 
     // MARK: - Installed Apps
@@ -115,12 +115,12 @@ struct AppsManagerView: View {
                 )
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 10) {
+                    LazyVStack(spacing: 8) {
                         ForEach(apps) { app in
                             installedAppCard(app)
                         }
                     }
-                    .padding(18)
+                    .padding(12)
                 }
             }
         }
@@ -130,7 +130,7 @@ struct AppsManagerView: View {
         let isExpanded = expandedAppIDs.contains(app.id)
         let isFullCollected = viewModel.isFullAppCollected(app)
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.bundleURL.path))
                     .resizable()
@@ -211,8 +211,8 @@ struct AppsManagerView: View {
             }
 
             if isExpanded && !app.associatedItems.isEmpty {
-                Divider()
-                VStack(spacing: 6) {
+                GlassDivider()
+                VStack(spacing: 4) {
                     ForEach(app.associatedItems) { item in
                         associatedItemRow(
                             item: item,
@@ -224,7 +224,7 @@ struct AppsManagerView: View {
                 .padding(.leading, 8)
             }
         }
-        .styleACard(padding: 14)
+        .styleACard(padding: 11)
     }
 
     // MARK: - Orphan Leftovers
@@ -239,8 +239,8 @@ struct AppsManagerView: View {
                 )
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
                             Image(systemName: "exclamationmark.circle")
                                 .foregroundColor(NativeTheme.warnAmber)
                             Text("以下数据属于未在「应用程序」中找到本体的软件残留。建议先点击右侧按钮在 Finder 核对后再移至废纸篓。")
@@ -248,13 +248,13 @@ struct AppsManagerView: View {
                                 .foregroundColor(NativeTheme.secondaryText)
                             Spacer()
                         }
-                        .styleACard(padding: 12)
+                        .styleACard(padding: 10)
 
                         ForEach(groups) { group in
                             orphanGroupCard(group)
                         }
                     }
-                    .padding(18)
+                    .padding(12)
                 }
             }
         }
@@ -264,7 +264,7 @@ struct AppsManagerView: View {
         let isExpanded = expandedOrphanIDs.contains(group.id)
         let isCollected = viewModel.isOrphanGroupCollected(group)
 
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button(action: { viewModel.toggleCollectOrphanGroup(group) }) {
                     Image(systemName: isCollected ? "checkmark.square.fill" : "square")
@@ -309,8 +309,8 @@ struct AppsManagerView: View {
             }
 
             if isExpanded {
-                Divider()
-                VStack(spacing: 6) {
+                GlassDivider()
+                VStack(spacing: 4) {
                     ForEach(group.items) { item in
                         associatedItemRow(
                             item: item,
@@ -322,7 +322,7 @@ struct AppsManagerView: View {
                 .padding(.leading, 8)
             }
         }
-        .styleACard(padding: 14)
+        .styleACard(padding: 11)
     }
 
     private func associatedItemRow(
@@ -345,7 +345,7 @@ struct AppsManagerView: View {
                 .foregroundColor(NativeTheme.secondaryText)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4).fill(NativeTheme.canvas))
+                .background(RoundedRectangle(cornerRadius: 4).fill(NativeTheme.glassSubSurface))
 
             Text(item.url.path)
                 .font(.system(size: 11))

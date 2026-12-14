@@ -158,6 +158,12 @@ final class AppViewModel: ObservableObject {
     @Published var skippedUpdateVersion: String? {
         didSet { UserDefaults.standard.set(skippedUpdateVersion, forKey: Self.skippedUpdateKey) }
     }
+    @Published var glassEffectEnabled: Bool {
+        didSet { UserDefaults.standard.set(glassEffectEnabled, forKey: Self.glassEnabledKey) }
+    }
+    @Published var glassTransparencyPercent: Double {
+        didSet { UserDefaults.standard.set(glassTransparencyPercent, forKey: Self.glassTransparencyKey) }
+    }
     @Published var activeSheet: ActiveSheet?
 
     // Auto-update state
@@ -184,6 +190,8 @@ final class AppViewModel: ObservableObject {
     private static let autoCheckUpdatesKey = "DiskLens.autoCheckUpdates"
     private static let lastUpdateCheckKey = "DiskLens.lastUpdateCheckDate"
     private static let skippedUpdateKey = "DiskLens.skippedUpdateVersion"
+    private static let glassEnabledKey = "DiskLens.glassEffectEnabled"
+    private static let glassTransparencyKey = "DiskLens.glassTransparencyPercent"
 
     private let volumeService = VolumeService()
     private let permissionService = PermissionService()
@@ -220,10 +228,39 @@ final class AppViewModel: ObservableObject {
         self.lastUpdateCheckDate = UserDefaults.standard.object(forKey: Self.lastUpdateCheckKey) as? Date
         self.skippedUpdateVersion = UserDefaults.standard.string(forKey: Self.skippedUpdateKey)
 
+        if UserDefaults.standard.object(forKey: Self.glassEnabledKey) == nil {
+            self.glassEffectEnabled = true
+        } else {
+            self.glassEffectEnabled = UserDefaults.standard.bool(forKey: Self.glassEnabledKey)
+        }
+        if UserDefaults.standard.object(forKey: Self.glassTransparencyKey) == nil {
+            self.glassTransparencyPercent = 65
+        } else {
+            let savedGlassPct = UserDefaults.standard.double(forKey: Self.glassTransparencyKey)
+            self.glassTransparencyPercent = min(100, max(0, savedGlassPct))
+        }
+
         refreshVolumes()
         checkPermissions()
         reloadAuditHistory()
         scheduleAutomaticUpdateCheck()
+    }
+
+    var glassAppearance: GlassAppearance {
+        GlassAppearance(isEnabled: glassEffectEnabled, transparencyPercent: glassTransparencyPercent)
+    }
+
+    func setGlassTransparency(_ percent: Double) {
+        let clamped = min(100, max(0, round(percent)))
+        glassTransparencyPercent = clamped
+        glassEffectEnabled = clamped > 0
+    }
+
+    func setGlassEffectEnabled(_ enabled: Bool) {
+        glassEffectEnabled = enabled
+        if enabled && glassTransparencyPercent <= 0 {
+            glassTransparencyPercent = 65
+        }
     }
 
     var currentAppVersion: String {

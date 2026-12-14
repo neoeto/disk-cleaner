@@ -31,6 +31,20 @@ final class SunburstNSView: NSView {
             }
         }
     }
+    var isGlassActive: Bool = true {
+        didSet {
+            if oldValue != isGlassActive {
+                needsDisplay = true
+            }
+        }
+    }
+    var glassCardAlpha: CGFloat = 0.52 {
+        didSet {
+            if oldValue != glassCardAlpha {
+                needsDisplay = true
+            }
+        }
+    }
 
     var onHover: ((NodeID?) -> Void)?
     var onDrillDown: ((NodeID) -> Void)?
@@ -191,7 +205,13 @@ final class SunburstNSView: NSView {
         super.draw(dirtyRect)
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
 
-        let dividerColor = NativeTheme.cardNS.resolvedColor(with: effectiveAppearance).cgColor
+        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let dividerColor: CGColor
+        if isGlassActive {
+            dividerColor = (isDark ? NSColor.white.withAlphaComponent(0.22) : NSColor.white.withAlphaComponent(0.65)).cgColor
+        } else {
+            dividerColor = NativeTheme.cardNS.resolvedColor(with: effectiveAppearance).cgColor
+        }
         let highlightBorder = NSColor.white.cgColor
 
         for seg in segments {
@@ -232,9 +252,19 @@ final class SunburstNSView: NSView {
             height: centerCircleRadius * 2
         )
         ctx.saveGState()
-        ctx.setFillColor(NativeTheme.cardNS.cgColor)
-        ctx.fillEllipse(in: centerRect)
-        ctx.setStrokeColor(NativeTheme.hairlineNS.cgColor)
+        if isGlassActive {
+            let centerFill = NativeTheme.glassCardTintNS
+                .resolvedColor(with: effectiveAppearance)
+                .withAlphaComponent(max(0.24, glassCardAlpha * 0.72))
+            let centerStroke = NativeTheme.glassBorderNS.resolvedColor(with: effectiveAppearance)
+            ctx.setFillColor(centerFill.cgColor)
+            ctx.fillEllipse(in: centerRect)
+            ctx.setStrokeColor(centerStroke.cgColor)
+        } else {
+            ctx.setFillColor(NativeTheme.cardNS.resolvedColor(with: effectiveAppearance).cgColor)
+            ctx.fillEllipse(in: centerRect)
+            ctx.setStrokeColor(NativeTheme.hairlineNS.resolvedColor(with: effectiveAppearance).cgColor)
+        }
         ctx.setLineWidth(1.0)
         ctx.strokeEllipse(in: centerRect)
         ctx.restoreGState()

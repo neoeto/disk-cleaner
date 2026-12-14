@@ -11,7 +11,7 @@ struct CollectorBarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
+            GlassDivider()
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -91,9 +91,9 @@ struct CollectorBarView: View {
                 .disabled(!viewModel.isCleaning && viewModel.collectorItems.isEmpty)
                 .opacity((!viewModel.isCleaning && viewModel.collectorItems.isEmpty) ? 0.5 : 1.0)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 10)
-            .background(VisualEffectView(material: .headerView, blendingMode: .withinWindow))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(GlassSurfaceBackground(role: .footerBar))
         }
     }
 
@@ -121,7 +121,7 @@ struct CleanConfirmationSheet: View {
     @State private var permanentDelete = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             if viewModel.isCleaning {
                 cleaningProgressBody
             } else if let completedSummary = viewModel.deletionCompletedSummary {
@@ -130,9 +130,10 @@ struct CleanConfirmationSheet: View {
                 confirmationBody
             }
         }
-        .padding(20)
+        .padding(16)
         .frame(width: 480)
-        .background(NativeTheme.card)
+        .background(GlassSurfaceBackground(role: .modalSheet))
+        .background(GlassSheetWindowConfigurator())
     }
 
     private var cleaningProgressBody: some View {
@@ -229,11 +230,11 @@ struct CleanConfirmationSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(NativeTheme.canvas)
+                    .fill(NativeTheme.glassSubSurface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(NativeTheme.hairline, lineWidth: 1)
+                    .stroke(NativeTheme.glassBorder, lineWidth: 1)
             )
 
             HStack {
@@ -281,20 +282,20 @@ struct CleanConfirmationSheet: View {
     }
 
     private var confirmationBody: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text("确认清理所选项目")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15.5, weight: .semibold))
                         .foregroundColor(NativeTheme.primaryText)
                     Text("共 \(viewModel.collectorItems.count) 项 · 预计释放 \(ByteFormatting.format(viewModel.collectorTotalBytes))")
-                        .font(NativeTheme.monospacedDigit(size: 12.5, weight: .medium))
+                        .font(NativeTheme.monospacedDigit(size: 12, weight: .medium))
                         .foregroundColor(NativeTheme.secondaryText)
                 }
                 Spacer()
             }
 
-            Divider()
+            GlassDivider()
 
             if viewModel.collectorItems.contains(where: { $0.isRunningAppWarning }) {
                 HStack(spacing: 8) {

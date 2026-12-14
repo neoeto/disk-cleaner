@@ -10,11 +10,13 @@ struct SettingsSheetView: View {
         return df
     }()
 
+    private let transparencyPresets: [Int] = [0, 40, 65, 85, 100]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("DiskLens 偏好设置")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15.5, weight: .semibold))
                     .foregroundColor(NativeTheme.primaryText)
                 Spacer()
                 Button("完成") {
@@ -23,9 +25,96 @@ struct SettingsSheetView: View {
                 .buttonStyle(PrimaryAccentButtonStyle())
             }
 
-            Divider()
+            GlassDivider()
 
-            VStack(alignment: .leading, spacing: 12) {
+            // Frosted Glass & Appearance Card
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("外观与毛玻璃特效")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Spacer()
+                    Text("\(viewModel.glassAppearance.effectivePercent)%")
+                        .font(NativeTheme.monospacedDigit(size: 11.5, weight: .semibold))
+                        .foregroundColor(NativeTheme.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .fill(NativeTheme.accentSoft)
+                        )
+                }
+
+                Toggle(
+                    "在全应用界面启用毛玻璃透视效果",
+                    isOn: Binding(
+                        get: { viewModel.glassEffectEnabled },
+                        set: { viewModel.setGlassEffectEnabled($0) }
+                    )
+                )
+                .toggleStyle(CheckboxToggleStyle())
+                .font(.system(size: 12.5))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("毛玻璃透明度百分比")
+                            .font(.system(size: 12))
+                            .foregroundColor(NativeTheme.secondaryText)
+                        Spacer()
+                        Text("实时生效")
+                            .font(.system(size: 11))
+                            .foregroundColor(NativeTheme.tertiaryText)
+                    }
+
+                    Slider(
+                        value: Binding(
+                            get: { viewModel.glassTransparencyPercent },
+                            set: { viewModel.setGlassTransparency($0) }
+                        ),
+                        in: 0...100,
+                        step: 1
+                    )
+
+                    HStack {
+                        Text("实色 0%")
+                        Spacer()
+                        Text("均衡 65%")
+                        Spacer()
+                        Text("极透 100%")
+                    }
+                    .font(NativeTheme.monospacedDigit(size: 10.5))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                }
+
+                HStack(spacing: 6) {
+                    ForEach(transparencyPresets, id: \.self) { preset in
+                        let isSelected = viewModel.glassAppearance.effectivePercent == preset
+                        Button(preset == 0 ? "0% 实色" : "\(preset)%") {
+                            viewModel.setGlassTransparency(Double(preset))
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .font(NativeTheme.monospacedDigit(size: 11, weight: isSelected ? .semibold : .medium))
+                        .foregroundColor(isSelected ? .white : NativeTheme.secondaryText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(isSelected ? NativeTheme.accent : NativeTheme.glassSubSurface)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(isSelected ? Color.clear : NativeTheme.glassBorder, lineWidth: 1)
+                        )
+                    }
+                }
+
+                Text("基于 macOS 原生 NSVisualEffectView 构建，向下兼容 macOS 11.0+。")
+                    .font(.system(size: 11))
+                    .foregroundColor(NativeTheme.tertiaryText)
+            }
+            .styleACard(padding: 11)
+
+            VStack(alignment: .leading, spacing: 8) {
                 Text("菜单栏空间监控")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(NativeTheme.primaryText)
@@ -49,9 +138,9 @@ struct SettingsSheetView: View {
                     .frame(width: 220)
                 }
             }
-            .styleACard(padding: 14)
+            .styleACard(padding: 11)
 
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("自动更新（GitHub Releases）")
                         .font(.system(size: 13, weight: .semibold))
@@ -93,9 +182,9 @@ struct SettingsSheetView: View {
                         .foregroundColor(viewModel.availableUpdate != nil ? NativeTheme.accent : NativeTheme.secondaryText)
                 }
             }
-            .styleACard(padding: 14)
+            .styleACard(padding: 11)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Text("系统权限")
                         .font(.system(size: 13, weight: .semibold))
@@ -118,7 +207,7 @@ struct SettingsSheetView: View {
                     .buttonStyle(SecondaryButtonStyle())
                 }
             }
-            .styleACard(padding: 14)
+            .styleACard(padding: 11)
 
             HStack {
                 Text("DiskLens v\(viewModel.currentAppVersion) · 向下兼容 macOS 11.0+")
@@ -133,8 +222,9 @@ struct SettingsSheetView: View {
                 .foregroundColor(NativeTheme.accent)
             }
         }
-        .padding(20)
-        .frame(width: 460)
-        .background(NativeTheme.canvas)
+        .padding(16)
+        .frame(width: 470)
+        .background(GlassSurfaceBackground(role: .modalSheet))
+        .background(GlassSheetWindowConfigurator())
     }
 }

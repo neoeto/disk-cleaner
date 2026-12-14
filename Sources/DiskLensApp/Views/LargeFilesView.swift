@@ -7,10 +7,10 @@ struct LargeFilesView: View {
     var body: some View {
         VStack(spacing: 0) {
             filterHeader
-            Divider()
+            GlassDivider()
 
             if viewModel.snapshot == nil {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Spacer()
                     Image(systemName: "doc.text.magnifyingglass")
                         .font(.system(size: 36, weight: .light))
@@ -40,45 +40,45 @@ struct LargeFilesView: View {
                         LazyVStack(spacing: 1) {
                             ForEach(files, id: \.id) { node in
                                 largeFileRow(node)
-                                Divider()
+                                GlassDivider()
                             }
                         }
-                        .styleACard(padding: 8)
-                        .padding(18)
+                        .styleACard(padding: 6)
+                        .padding(12)
                     }
                 }
             }
         }
-        .background(NativeTheme.canvas)
+        .background(Color.clear)
     }
 
     private var filterHeader: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 ForEach(LargeFileFilter.allCases) { filter in
                     let active = viewModel.largeFileFilter == filter
                     Button(filter.title) {
                         viewModel.largeFileFilter = filter
                     }
                     .buttonStyle(PlainButtonStyle())
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: 11.5, weight: .medium))
                     .foregroundColor(active ? .white : NativeTheme.secondaryText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 4.5)
                     .background(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(active ? NativeTheme.accent : NativeTheme.canvas)
+                            .fill(active ? NativeTheme.accent : NativeTheme.glassSubSurface)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .stroke(active ? Color.clear : NativeTheme.hairline, lineWidth: 1)
+                            .stroke(active ? Color.clear : NativeTheme.glassBorder, lineWidth: 1)
                     )
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
-        .background(NativeTheme.card)
+        .background(GlassSurfaceBackground(role: .headerBar))
     }
 
     private func largeFileRow(_ node: FileNode) -> some View {
@@ -132,7 +132,7 @@ struct LargeFilesView: View {
                 .foregroundColor(NativeTheme.primaryText)
                 .frame(width: 84, alignment: .trailing)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
     }
 }
