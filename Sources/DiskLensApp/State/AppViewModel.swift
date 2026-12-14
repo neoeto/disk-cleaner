@@ -830,15 +830,21 @@ final class AppViewModel: ObservableObject {
 
         let itemsToDelete = collectorItems
         let totalEst = itemsToDelete.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        let mode: DeletionMode = permanent ? .permanent : .trash
+        let metric = sizeMetric
         deletionProgress = DeletionProgress(
+            phase: permanent ? .preparing : .deleting,
+            mode: mode,
             completedItems: 0,
             totalItems: itemsToDelete.count,
-            currentItemName: itemsToDelete.first?.displayName ?? "",
+            completedUnits: 0,
+            totalUnits: permanent ? 0 : itemsToDelete.count,
+            isFileGranularity: permanent,
+            currentItemName: permanent ? "正在统计待删除文件..." : (itemsToDelete.first?.displayName ?? ""),
+            currentItemDetail: "",
             bytesFreedSoFar: 0,
             totalEstimatedBytes: totalEst
         )
-
-        let mode: DeletionMode = permanent ? .permanent : .trash
 
         Task.detached(priority: .userInitiated) { [deletionService] in
             let targets = itemsToDelete.map {
@@ -852,9 +858,11 @@ final class AppViewModel: ObservableObject {
             let summary = deletionService.delete(
                 targets: targets,
                 mode: mode,
+                sizeMetric: metric,
                 isCancelled: { cancelToken.isCancelled },
                 onProgress: { progress in
                     Task { @MainActor in
+                        guard self.isCleaning else { return }
                         self.deletionProgress = progress
                     }
                 }
@@ -866,12 +874,26 @@ final class AppViewModel: ObservableObject {
 
                 let freedText = ByteFormatting.format(summary.totalBytesFreed)
                 let summaryText: String
-                if summary.cancelled {
-                    summaryText = "已中止清理：已完成 \(summary.succeededCount) 项，释放约 \(freedText)"
-                } else if summary.failedItems.isEmpty {
-                    summaryText = "清理完成：已处理 \(summary.succeededCount) 项，释放约 \(freedText)"
+                if permanent && summary.deletedFileCount > 0 {
+                    let countStr = NumberFormatter.localizedString(
+                        from: NSNumber(value: summary.deletedFileCount),
+                        number: .decimal
+                    )
+                    if summary.cancelled {
+                        summaryText = "已中止清理：已删除 \(countStr) 个文件，释放约 \(freedText)"
+                    } else if summary.failedItems.isEmpty {
+                        summaryText = "彻底删除完成：已删除 \(countStr) 个文件，释放约 \(freedText)"
+                    } else {
+                        summaryText = "已删除 \(countStr) 个文件（释放 \(freedText)），\(summary.failedItems.count) 项因权限或占用跳过"
+                    }
                 } else {
-                    summaryText = "已完成 \(summary.succeededCount) 项（释放 \(freedText)），\(summary.failedItems.count) 项因权限或占用跳过"
+                    if summary.cancelled {
+                        summaryText = "已中止清理：已完成 \(summary.succeededCount) 项，释放约 \(freedText)"
+                    } else if summary.failedItems.isEmpty {
+                        summaryText = "清理完成：已处理 \(summary.succeededCount) 项，释放约 \(freedText)"
+                    } else {
+                        summaryText = "已完成 \(summary.succeededCount) 项（释放 \(freedText)），\(summary.failedItems.count) 项因权限或占用跳过"
+                    }
                 }
 
                 self.lastCleanBanner = summaryText

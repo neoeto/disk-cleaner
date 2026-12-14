@@ -2,6 +2,10 @@ import CleanerKit
 import DiskCore
 import SwiftUI
 
+private func formatCount(_ value: Int) -> String {
+    NumberFormatter.localizedString(from: NSNumber(value: value), number: .decimal)
+}
+
 struct CollectorBarView: View {
     @ObservedObject var viewModel: AppViewModel
 
@@ -26,20 +30,27 @@ struct CollectorBarView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if viewModel.isCleaning, let p = viewModel.deletionProgress {
                         HStack(spacing: 6) {
-                            Text("正在清理 (\(p.completedItems)/\(p.totalItems) 项)")
+                            Text(barProgressTitle(for: p))
                                 .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
                                 .foregroundColor(NativeTheme.accent)
                             Text("·")
                                 .foregroundColor(NativeTheme.tertiaryText)
-                            Text(p.currentItemName)
+                            Text(p.currentItemName.isEmpty ? "准备中..." : p.currentItemName)
                                 .font(.system(size: 12))
                                 .foregroundColor(NativeTheme.primaryText)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
-                        Text("已释放 \(ByteFormatting.format(p.bytesFreedSoFar))，请稍候...")
-                            .font(NativeTheme.monospacedDigit(size: 11))
-                            .foregroundColor(NativeTheme.tertiaryText)
+                        HStack(spacing: 8) {
+                            if p.phase == .deleting {
+                                ProgressView(value: p.fraction)
+                                    .progressViewStyle(LinearProgressViewStyle())
+                                    .frame(width: 88)
+                            }
+                            Text(barBytesSummary(for: p))
+                                .font(NativeTheme.monospacedDigit(size: 11))
+                                .foregroundColor(NativeTheme.tertiaryText)
+                        }
                     } else if viewModel.collectorItems.isEmpty {
                         Text("待清理篮子为空")
                             .font(.system(size: 12.5, weight: .medium))
@@ -85,6 +96,24 @@ struct CollectorBarView: View {
             .background(VisualEffectView(material: .headerView, blendingMode: .withinWindow))
         }
     }
+
+    private func barProgressTitle(for progress: DeletionProgress) -> String {
+        if progress.phase == .preparing {
+            return "正在统计文件..."
+        }
+        if progress.isFileGranularity && progress.totalUnits > 0 {
+            return "正在彻底删除 (\(formatCount(progress.completedUnits))/\(formatCount(progress.totalUnits)) 个文件 · \(Int(progress.fraction * 100))%)"
+        }
+        return "正在清理 (\(formatCount(progress.completedUnits))/\(formatCount(progress.totalUnits)) 项 · \(Int(progress.fraction * 100))%)"
+    }
+
+    private func barBytesSummary(for progress: DeletionProgress) -> String {
+        if progress.totalEstimatedBytes > 0 {
+            let total = max(progress.totalEstimatedBytes, progress.bytesFreedSoFar)
+            return "已释放 \(ByteFormatting.format(progress.bytesFreedSoFar)) / \(ByteFormatting.format(total))"
+        }
+        return "已释放 \(ByteFormatting.format(progress.bytesFreedSoFar))"
+    }
 }
 
 struct CleanConfirmationSheet: View {
@@ -108,8 +137,13 @@ struct CleanConfirmationSheet: View {
 
     private var cleaningProgressBody: some View {
         let progress = viewModel.deletionProgress ?? DeletionProgress(
+            phase: permanentDelete ? .preparing : .deleting,
+            mode: permanentDelete ? .permanent : .trash,
             completedItems: 0,
             totalItems: max(1, viewModel.collectorItems.count),
+            completedUnits: 0,
+            totalUnits: permanentDelete ? 0 : max(1, viewModel.collectorItems.count),
+            isFileGranularity: permanentDelete,
             currentItemName: viewModel.collectorItems.first?.displayName ?? "",
             bytesFreedSoFar: 0,
             totalEstimatedBytes: viewModel.collectorTotalBytes
@@ -120,10 +154,10 @@ struct CleanConfirmationSheet: View {
                 ProgressView()
                     .progressViewStyle(CircularProgressViewStyle())
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(permanentDelete ? "正在彻底删除所选项目..." : "正在移至废纸篓...")
+                    Text(progress.mode == .permanent ? "正在彻底删除所选项目..." : "正在移至废纸篓...")
                         .font(.system(size: 15.5, weight: .semibold))
                         .foregroundColor(NativeTheme.primaryText)
-                    Text("请勿关闭应用，正在安全处理文件系统操作")
+                    Text(progress.phase == .preparing ? "正在统计待清理文件数量与空间大小..." : "请勿关闭应用，正在安全处理文件系统操作")
                         .font(.system(size: 11.5))
                         .foregroundColor(NativeTheme.secondaryText)
                 }
@@ -133,29 +167,63 @@ struct CleanConfirmationSheet: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
-                ProgressView(value: progress.fraction)
-                    .progressViewStyle(LinearProgressViewStyle())
+                if progress.phase == .preparing {
+                    ProgressView()
+                        .progressViewStyle(LinearProgressViewStyle())
 
-                HStack {
-                    Text("已完成 \(progress.completedItems) / \(progress.totalItems) 项（\(Int(progress.fraction * 100))%）")
-                        .font(NativeTheme.monospacedDigit(size: 12, weight: .semibold))
-                        .foregroundColor(NativeTheme.primaryText)
-                    Spacer()
-                    Text("已释放 \(ByteFormatting.format(progress.bytesFreedSoFar))")
-                        .font(NativeTheme.monospacedDigit(size: 12, weight: .medium))
-                        .foregroundColor(NativeTheme.accent)
+                    HStack {
+                        Text(progress.totalUnits > 0
+                             ? "已统计 \(formatCount(progress.totalUnits)) \(progress.isFileGranularity ? "个文件" : "项")..."
+                             : "正在统计中...")
+                            .font(NativeTheme.monospacedDigit(size: 12, weight: .semibold))
+                            .foregroundColor(NativeTheme.primaryText)
+                        Spacer()
+                        if progress.totalEstimatedBytes > 0 {
+                            Text("预计释放 \(ByteFormatting.format(progress.totalEstimatedBytes))")
+                                .font(NativeTheme.monospacedDigit(size: 12, weight: .medium))
+                                .foregroundColor(NativeTheme.accent)
+                        }
+                    }
+                } else {
+                    ProgressView(value: progress.fraction)
+                        .progressViewStyle(LinearProgressViewStyle())
+
+                    HStack {
+                        Text(sheetUnitSummary(for: progress))
+                            .font(NativeTheme.monospacedDigit(size: 12, weight: .semibold))
+                            .foregroundColor(NativeTheme.primaryText)
+                        Spacer()
+                        Text("已释放 \(ByteFormatting.format(progress.bytesFreedSoFar)) / \(ByteFormatting.format(max(progress.totalEstimatedBytes, progress.bytesFreedSoFar)))")
+                            .font(NativeTheme.monospacedDigit(size: 12, weight: .medium))
+                            .foregroundColor(NativeTheme.accent)
+                    }
                 }
             }
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("当前正在处理")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundColor(NativeTheme.tertiaryText)
+                HStack {
+                    Text(sheetCurrentCardLabel(for: progress))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                    Spacer()
+                    if progress.totalItems > 1 && progress.phase == .deleting {
+                        Text("所选项目 \(min(progress.completedItems + 1, progress.totalItems)) / \(progress.totalItems)")
+                            .font(NativeTheme.monospacedDigit(size: 10.5))
+                            .foregroundColor(NativeTheme.tertiaryText)
+                    }
+                }
                 Text(progress.currentItemName.isEmpty ? "准备中..." : progress.currentItemName)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundColor(NativeTheme.primaryText)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if !progress.currentItemDetail.isEmpty {
+                    Text(progress.currentItemDetail)
+                        .font(.system(size: 11))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,6 +244,20 @@ struct CleanConfirmationSheet: View {
                 .buttonStyle(SecondaryButtonStyle())
             }
         }
+    }
+
+    private func sheetUnitSummary(for progress: DeletionProgress) -> String {
+        if progress.isFileGranularity && progress.totalUnits > 0 {
+            return "已删除 \(formatCount(progress.completedUnits)) / \(formatCount(progress.totalUnits)) 个文件（\(Int(progress.fraction * 100))%）"
+        }
+        return "已处理 \(formatCount(progress.completedUnits)) / \(formatCount(progress.totalUnits)) 项（\(Int(progress.fraction * 100))%）"
+    }
+
+    private func sheetCurrentCardLabel(for progress: DeletionProgress) -> String {
+        if progress.phase == .preparing {
+            return "正在扫描"
+        }
+        return progress.isFileGranularity ? "当前正在删除文件" : "当前正在处理"
     }
 
     private func completedBody(summary: String) -> some View {
