@@ -1,3 +1,4 @@
+import CleanerKit
 import DiskCore
 import SwiftUI
 
@@ -10,6 +11,9 @@ struct MainWindowView: View {
                 sidebar
                 Divider()
                 VStack(spacing: 0) {
+                    if let update = viewModel.availableUpdate {
+                        updateAvailableBanner(update)
+                    }
                     if let banner = viewModel.lastCleanBanner {
                         bannerToast(banner)
                     }
@@ -21,11 +25,15 @@ struct MainWindowView: View {
             CollectorBarView(viewModel: viewModel)
         }
         .frame(minWidth: 1040, minHeight: 680)
-        .sheet(isPresented: $viewModel.showCleanConfirmation) {
-            CleanConfirmationSheet(viewModel: viewModel)
-        }
-        .sheet(isPresented: $viewModel.showSettingsSheet) {
-            SettingsSheetView(viewModel: viewModel)
+        .sheet(item: $viewModel.activeSheet) { sheet in
+            switch sheet {
+            case .cleanConfirmation:
+                CleanConfirmationSheet(viewModel: viewModel)
+            case .settings:
+                SettingsSheetView(viewModel: viewModel)
+            case .update:
+                UpdateSheetView(viewModel: viewModel)
+            }
         }
     }
 
@@ -153,5 +161,29 @@ struct MainWindowView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(NativeTheme.safeGreenBg)
+    }
+
+    private func updateAvailableBanner(_ release: CleanerKit.ReleaseUpdateInfo) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .foregroundColor(NativeTheme.accent)
+            Text("发现新版本 DiskLens \(release.tagName)（当前 v\(viewModel.currentAppVersion)）")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(NativeTheme.primaryText)
+            Spacer()
+            Button("查看更新") {
+                viewModel.activeSheet = .update
+            }
+            .buttonStyle(PrimaryAccentButtonStyle())
+            Button(action: { viewModel.skipAvailableUpdate() }) {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundColor(NativeTheme.tertiaryText)
+            }
+            .buttonStyle(PlainButtonStyle())
+            .help("跳过此版本")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(NativeTheme.accentSoft)
     }
 }

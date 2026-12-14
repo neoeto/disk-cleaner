@@ -1,3 +1,4 @@
+import CleanerKit
 import DiskCore
 import SwiftUI
 
@@ -12,17 +13,38 @@ struct CollectorBarView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(NativeTheme.accentSoft)
                         .frame(width: 32, height: 32)
-                    Image(systemName: "trash")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(NativeTheme.accent)
+                    if viewModel.isCleaning {
+                        ProgressView()
+                            .scaleEffect(0.6)
+                    } else {
+                        Image(systemName: "trash")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(NativeTheme.accent)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    if viewModel.collectorItems.isEmpty {
+                    if viewModel.isCleaning, let p = viewModel.deletionProgress {
+                        HStack(spacing: 6) {
+                            Text("正在清理 (\(p.completedItems)/\(p.totalItems) 项)")
+                                .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
+                                .foregroundColor(NativeTheme.accent)
+                            Text("·")
+                                .foregroundColor(NativeTheme.tertiaryText)
+                            Text(p.currentItemName)
+                                .font(.system(size: 12))
+                                .foregroundColor(NativeTheme.primaryText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Text("已释放 \(ByteFormatting.format(p.bytesFreedSoFar))，请稍候...")
+                            .font(NativeTheme.monospacedDigit(size: 11))
+                            .foregroundColor(NativeTheme.tertiaryText)
+                    } else if viewModel.collectorItems.isEmpty {
                         Text("待清理篮子为空")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(NativeTheme.primaryText)
-                        Text("在空间分析、智能清理或大文件中勾选项目，默认先移至废纸篓")
+                        Text("在空间分析、智能清理、重复文件或应用管理中勾选项目，默认先移至废纸篓")
                             .font(.system(size: 11))
                             .foregroundColor(NativeTheme.tertiaryText)
                     } else {
@@ -44,19 +66,19 @@ struct CollectorBarView: View {
 
                 Spacer()
 
-                if !viewModel.collectorItems.isEmpty {
+                if !viewModel.collectorItems.isEmpty && !viewModel.isCleaning {
                     Button("清空") {
                         viewModel.clearCollector()
                     }
                     .buttonStyle(SecondaryButtonStyle())
                 }
 
-                Button("移至废纸篓...") {
+                Button(viewModel.isCleaning ? "查看进度" : "移至废纸篓...") {
                     viewModel.showCleanConfirmation = true
                 }
                 .buttonStyle(PrimaryAccentButtonStyle())
-                .disabled(viewModel.collectorItems.isEmpty || viewModel.isCleaning)
-                .opacity(viewModel.collectorItems.isEmpty ? 0.5 : 1.0)
+                .disabled(!viewModel.isCleaning && viewModel.collectorItems.isEmpty)
+                .opacity((!viewModel.isCleaning && viewModel.collectorItems.isEmpty) ? 0.5 : 1.0)
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
@@ -70,6 +92,113 @@ struct CleanConfirmationSheet: View {
     @State private var permanentDelete = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if viewModel.isCleaning {
+                cleaningProgressBody
+            } else if let completedSummary = viewModel.deletionCompletedSummary {
+                completedBody(summary: completedSummary)
+            } else {
+                confirmationBody
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .background(NativeTheme.card)
+    }
+
+    private var cleaningProgressBody: some View {
+        let progress = viewModel.deletionProgress ?? DeletionProgress(
+            completedItems: 0,
+            totalItems: max(1, viewModel.collectorItems.count),
+            currentItemName: viewModel.collectorItems.first?.displayName ?? "",
+            bytesFreedSoFar: 0,
+            totalEstimatedBytes: viewModel.collectorTotalBytes
+        )
+
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(permanentDelete ? "正在彻底删除所选项目..." : "正在移至废纸篓...")
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Text("请勿关闭应用，正在安全处理文件系统操作")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.secondaryText)
+                }
+                Spacer()
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 8) {
+                ProgressView(value: progress.fraction)
+                    .progressViewStyle(LinearProgressViewStyle())
+
+                HStack {
+                    Text("已完成 \(progress.completedItems) / \(progress.totalItems) 项（\(Int(progress.fraction * 100))%）")
+                        .font(NativeTheme.monospacedDigit(size: 12, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Spacer()
+                    Text("已释放 \(ByteFormatting.format(progress.bytesFreedSoFar))")
+                        .font(NativeTheme.monospacedDigit(size: 12, weight: .medium))
+                        .foregroundColor(NativeTheme.accent)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("当前正在处理")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                Text(progress.currentItemName.isEmpty ? "准备中..." : progress.currentItemName)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(NativeTheme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(NativeTheme.canvas)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(NativeTheme.hairline, lineWidth: 1)
+            )
+
+            HStack {
+                Spacer()
+                Button("停止清理") {
+                    viewModel.cancelClean()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+        }
+    }
+
+    private func completedBody(summary: String) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 38))
+                .foregroundColor(NativeTheme.safeGreen)
+
+            Text(summary)
+                .font(NativeTheme.monospacedDigit(size: 14, weight: .semibold))
+                .foregroundColor(NativeTheme.primaryText)
+                .multilineTextAlignment(.center)
+
+            Button("完成") {
+                viewModel.showCleanConfirmation = false
+            }
+            .buttonStyle(PrimaryAccentButtonStyle())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 14)
+    }
+
+    private var confirmationBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -166,8 +295,5 @@ struct CleanConfirmationSheet: View {
                 .disabled(viewModel.isCleaning)
             }
         }
-        .padding(20)
-        .frame(width: 480)
-        .background(NativeTheme.card)
     }
 }

@@ -74,4 +74,50 @@ final class FastScannerTests: XCTestCase {
             // Expected
         }
     }
+
+    func testSnapshotPruningRecalculatesSizesAndPreservesFocus() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let subA = root.appendingPathComponent("SubA", isDirectory: true)
+        let subB = root.appendingPathComponent("SubB", isDirectory: true)
+        try FileManager.default.createDirectory(at: subA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: subB, withIntermediateDirectories: true)
+
+        let fileA1 = subA.appendingPathComponent("a1.bin")
+        let fileA2 = subA.appendingPathComponent("a2.bin")
+        let fileB1 = subB.appendingPathComponent("b1.bin")
+        try Data(repeating: 1, count: 40_000).write(to: fileA1)
+        try Data(repeating: 2, count: 10_000).write(to: fileA2)
+        try Data(repeating: 3, count: 25_000).write(to: fileB1)
+
+        let original = try await FastScanner().scan(rootURL: root)
+        XCTAssertEqual(original.rootNode?.logicalSize, 75_000)
+        XCTAssertEqual(original.totalFiles, 3)
+
+        let subAID = try XCTUnwrap(original.nodeID(forPath: subA.path))
+        XCTAssertEqual(original.node(for: subAID)?.logicalSize, 50_000)
+
+        // Prune fileA1 directly and empty subB's contents
+        let pruned = original.pruning(
+            deletedPaths: [fileA1.path],
+            deletedContentDirectoryPaths: [subB.path]
+        )
+
+        XCTAssertEqual(pruned.rootNode?.logicalSize, 10_000)
+        XCTAssertEqual(pruned.totalFiles, 1)
+        XCTAssertNil(pruned.nodeID(forPath: fileA1.path))
+
+        let newSubAID = try XCTUnwrap(pruned.nodeID(forPath: subA.path))
+        XCTAssertEqual(pruned.node(for: newSubAID)?.logicalSize, 10_000)
+        XCTAssertEqual(pruned.node(for: newSubAID)?.fileCount, 1)
+
+        // subB itself survives as an empty directory
+        let newSubBID = try XCTUnwrap(pruned.nodeID(forPath: subB.path))
+        XCTAssertEqual(pruned.node(for: newSubBID)?.logicalSize, 0)
+        XCTAssertEqual(pruned.node(for: newSubBID)?.childCount, 0)
+
+        let large = pruned.topLargeFiles(limit: 10, minBytes: 1024, metric: .logical)
+        XCTAssertEqual(large.map { $0.name }, ["a2.bin"])
+    }
 }

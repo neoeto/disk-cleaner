@@ -67,6 +67,14 @@ enum AppSortOrder: String, CaseIterable, Identifiable {
     }
 }
 
+enum ActiveSheet: String, Identifiable {
+    case cleanConfirmation
+    case settings
+    case update
+
+    var id: String { rawValue }
+}
+
 enum LargeFileFilter: String, CaseIterable, Identifiable {
     case all
     case gt100MB
@@ -141,17 +149,41 @@ final class AppViewModel: ObservableObject {
     @Published var lowSpaceThresholdGB: Int {
         didSet { UserDefaults.standard.set(lowSpaceThresholdGB, forKey: Self.lowSpaceThresholdKey) }
     }
-    @Published var showSettingsSheet: Bool = false
+    @Published var autoCheckUpdates: Bool {
+        didSet { UserDefaults.standard.set(autoCheckUpdates, forKey: Self.autoCheckUpdatesKey) }
+    }
+    @Published var lastUpdateCheckDate: Date? {
+        didSet { UserDefaults.standard.set(lastUpdateCheckDate, forKey: Self.lastUpdateCheckKey) }
+    }
+    @Published var skippedUpdateVersion: String? {
+        didSet { UserDefaults.standard.set(skippedUpdateVersion, forKey: Self.skippedUpdateKey) }
+    }
+    @Published var activeSheet: ActiveSheet?
+
+    // Auto-update state
+    @Published var isCheckingUpdates: Bool = false
+    @Published var availableUpdate: ReleaseUpdateInfo?
+    @Published var updateStatusMessage: String?
+    @Published var isInstallingUpdate: Bool = false
+    @Published var updateProgress: Double = 0
+    @Published var updateInstallStatus: String?
+    @Published var updateErrorMessage: String?
 
     // Collector & Deletion state
     @Published var collectorItems: [CollectorItem] = []
-    @Published var showCleanConfirmation: Bool = false
     @Published var isCleaning: Bool = false
+    @Published var deletionProgress: DeletionProgress?
+    @Published var deletionCompletedSummary: String?
     @Published var lastCleanBanner: String?
     @Published var auditEntries: [AuditLogEntry] = []
 
+    var onRequestTerminateForUpdate: (() -> Void)?
+
     private static let menuBarKey = "DiskLens.showMenuBarMonitor"
     private static let lowSpaceThresholdKey = "DiskLens.lowSpaceThresholdGB"
+    private static let autoCheckUpdatesKey = "DiskLens.autoCheckUpdates"
+    private static let lastUpdateCheckKey = "DiskLens.lastUpdateCheckDate"
+    private static let skippedUpdateKey = "DiskLens.skippedUpdateVersion"
 
     private let volumeService = VolumeService()
     private let permissionService = PermissionService()
@@ -159,11 +191,14 @@ final class AppViewModel: ObservableObject {
     private let junkScanner = JunkRuleScanner()
     private let appInventoryScanner = AppInventoryScanner()
     private let duplicateFinder = DuplicateFinder()
+    private let updateService = UpdateService(owner: "neoeto", repo: "disk-cleaner")
+    private lazy var updateInstaller = AppUpdateInstaller(updateService: updateService)
     private let safetyGuard = PathSafetyGuard()
     private let auditStore = AuditLogStore()
     private lazy var deletionService = SafeDeletionService(safetyGuard: safetyGuard, auditStore: auditStore)
     private var activeCancellation: ScanCancellationToken?
     private var duplicateCancellation: ScanCancellationToken?
+    private var deletionCancellation: ScanCancellationToken?
 
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -177,9 +212,46 @@ final class AppViewModel: ObservableObject {
         let savedThreshold = UserDefaults.standard.integer(forKey: Self.lowSpaceThresholdKey)
         self.lowSpaceThresholdGB = savedThreshold > 0 ? savedThreshold : 20
 
+        if UserDefaults.standard.object(forKey: Self.autoCheckUpdatesKey) == nil {
+            self.autoCheckUpdates = true
+        } else {
+            self.autoCheckUpdates = UserDefaults.standard.bool(forKey: Self.autoCheckUpdatesKey)
+        }
+        self.lastUpdateCheckDate = UserDefaults.standard.object(forKey: Self.lastUpdateCheckKey) as? Date
+        self.skippedUpdateVersion = UserDefaults.standard.string(forKey: Self.skippedUpdateKey)
+
         refreshVolumes()
         checkPermissions()
         reloadAuditHistory()
+        scheduleAutomaticUpdateCheck()
+    }
+
+    var currentAppVersion: String {
+        let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        return (v?.isEmpty == false) ? v! : "0.1.0"
+    }
+
+    var showCleanConfirmation: Bool {
+        get { activeSheet == .cleanConfirmation }
+        set {
+            if newValue {
+                deletionCompletedSummary = nil
+                if !isCleaning { deletionProgress = nil }
+                activeSheet = .cleanConfirmation
+            } else if activeSheet == .cleanConfirmation {
+                activeSheet = nil
+            }
+        }
+    }
+
+    var showSettingsSheet: Bool {
+        get { activeSheet == .settings }
+        set { activeSheet = newValue ? .settings : nil }
+    }
+
+    var showUpdateSheet: Bool {
+        get { activeSheet == .update }
+        set { activeSheet = newValue ? .update : nil }
     }
 
     var primaryVolume: VolumeInfo? {
@@ -216,6 +288,121 @@ final class AppViewModel: ObservableObject {
 
     func reloadAuditHistory() {
         auditEntries = auditStore.loadAll()
+    }
+
+    // MARK: - Auto Update
+    private func scheduleAutomaticUpdateCheck() {
+        guard autoCheckUpdates else { return }
+        if let last = lastUpdateCheckDate, Date().timeIntervalSince(last) < 24 * 3600 {
+            return
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self.checkForUpdates(userInitiated: false)
+        }
+    }
+
+    func checkForUpdates(userInitiated: Bool) {
+        guard !isCheckingUpdates else { return }
+        isCheckingUpdates = true
+        if userInitiated {
+            updateStatusMessage = nil
+            updateErrorMessage = nil
+        }
+
+        let currentVersion = currentAppVersion
+        Task {
+            do {
+                let outcome = try await updateService.checkForUpdates(currentVersion: currentVersion)
+                self.isCheckingUpdates = false
+                self.lastUpdateCheckDate = Date()
+
+                switch outcome {
+                case .updateAvailable(let info):
+                    if !userInitiated && self.skippedUpdateVersion == info.tagName {
+                        return
+                    }
+                    self.availableUpdate = info
+                    self.updateStatusMessage = "发现新版本 \(info.tagName)"
+                    if userInitiated {
+                        self.activeSheet = .update
+                    }
+
+                case .upToDate:
+                    self.availableUpdate = nil
+                    if userInitiated {
+                        self.updateStatusMessage = "当前已是最新版本 (v\(currentVersion))"
+                    }
+                }
+            } catch {
+                self.isCheckingUpdates = false
+                if userInitiated {
+                    self.updateStatusMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func skipAvailableUpdate() {
+        if let tag = availableUpdate?.tagName {
+            skippedUpdateVersion = tag
+        }
+        availableUpdate = nil
+        if activeSheet == .update {
+            activeSheet = nil
+        }
+    }
+
+    func openReleasePageInBrowser() {
+        let url = availableUpdate?.htmlURL ?? updateService.releasesPageURL
+        NSWorkspace.shared.open(url)
+    }
+
+    func downloadAndInstallUpdate() {
+        guard let release = availableUpdate, !isInstallingUpdate else { return }
+        isInstallingUpdate = true
+        updateProgress = 0
+        updateErrorMessage = nil
+        updateInstallStatus = "准备下载更新..."
+
+        Task {
+            do {
+                let result = try await updateInstaller.downloadAndInstall(release: release) { stage in
+                    Task { @MainActor in
+                        switch stage {
+                        case .downloading(let progress):
+                            self.updateProgress = progress
+                            self.updateInstallStatus = "正在下载安装包... \(Int(progress * 100))%"
+                        case .verifyingChecksum:
+                            self.updateProgress = 1.0
+                            self.updateInstallStatus = "正在校验 SHA-256 完整性..."
+                        case .extracting:
+                            self.updateInstallStatus = "正在解压并验证签名..."
+                        case .installing:
+                            self.updateInstallStatus = "正在替换应用并准备重启..."
+                        }
+                    }
+                }
+
+                self.isInstallingUpdate = false
+                switch result {
+                case .readyToTerminateForRelaunch:
+                    self.updateInstallStatus = "更新已就绪，正在重启 DiskLens..."
+                    if let terminate = self.onRequestTerminateForUpdate {
+                        terminate()
+                    } else {
+                        NSApp.terminate(nil)
+                    }
+                case .savedToDownloads(let fileURL):
+                    self.updateInstallStatus = "安装包已保存至「下载」：\(fileURL.lastPathComponent)"
+                    NSWorkspace.shared.activateFileViewerSelecting([fileURL])
+                }
+            } catch {
+                self.isInstallingUpdate = false
+                self.updateErrorMessage = error.localizedDescription
+                self.updateInstallStatus = nil
+            }
+        }
     }
 
     // MARK: - Disk Scan
@@ -629,10 +816,28 @@ final class AppViewModel: ObservableObject {
         collectorItems.removeAll()
     }
 
+    func cancelClean() {
+        deletionCancellation?.cancel()
+    }
+
     func executeClean(permanent: Bool) {
-        guard !collectorItems.isEmpty else { return }
+        guard !collectorItems.isEmpty, !isCleaning else { return }
+
+        let cancelToken = ScanCancellationToken()
+        deletionCancellation = cancelToken
         isCleaning = true
+        deletionCompletedSummary = nil
+
         let itemsToDelete = collectorItems
+        let totalEst = itemsToDelete.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        deletionProgress = DeletionProgress(
+            completedItems: 0,
+            totalItems: itemsToDelete.count,
+            currentItemName: itemsToDelete.first?.displayName ?? "",
+            bytesFreedSoFar: 0,
+            totalEstimatedBytes: totalEst
+        )
+
         let mode: DeletionMode = permanent ? .permanent : .trash
 
         Task.detached(priority: .userInitiated) { [deletionService] in
@@ -644,38 +849,120 @@ final class AppViewModel: ObservableObject {
                     deleteContentsOnly: $0.deleteContentsOnly
                 )
             }
-            let summary = deletionService.delete(targets: targets, mode: mode)
+            let summary = deletionService.delete(
+                targets: targets,
+                mode: mode,
+                isCancelled: { cancelToken.isCancelled },
+                onProgress: { progress in
+                    Task { @MainActor in
+                        self.deletionProgress = progress
+                    }
+                }
+            )
 
             await MainActor.run {
                 self.isCleaning = false
-                self.showCleanConfirmation = false
-                self.collectorItems.removeAll()
-                self.reloadAuditHistory()
-                self.refreshVolumes()
+                self.deletionCancellation = nil
 
                 let freedText = ByteFormatting.format(summary.totalBytesFreed)
-                if summary.failedItems.isEmpty {
-                    self.lastCleanBanner = "清理完成：已处理 \(summary.succeededCount) 项，释放约 \(freedText)"
+                let summaryText: String
+                if summary.cancelled {
+                    summaryText = "已中止清理：已完成 \(summary.succeededCount) 项，释放约 \(freedText)"
+                } else if summary.failedItems.isEmpty {
+                    summaryText = "清理完成：已处理 \(summary.succeededCount) 项，释放约 \(freedText)"
                 } else {
-                    self.lastCleanBanner = "已完成 \(summary.succeededCount) 项（释放 \(freedText)），\(summary.failedItems.count) 项因权限或占用跳过"
+                    summaryText = "已完成 \(summary.succeededCount) 项（释放 \(freedText)），\(summary.failedItems.count) 项因权限或占用跳过"
                 }
 
-                // Refresh junk or apps list if needed
+                self.lastCleanBanner = summaryText
+                self.deletionCompletedSummary = summaryText
+
+                let succeededPathSet = Set(summary.succeededPaths)
+                let succeededContentDirSet = Set(summary.succeededContentDirectoryPaths)
+
+                // 1. Update collector items accurately
+                if !summary.cancelled && summary.failedItems.isEmpty {
+                    self.collectorItems.removeAll()
+                } else if !succeededPathSet.isEmpty || !succeededContentDirSet.isEmpty {
+                    self.collectorItems.removeAll { item in
+                        let std = item.url.standardizedFileURL.path
+                        return succeededPathSet.contains(std) || succeededContentDirSet.contains(std)
+                    }
+                }
+
+                // 2. Instant in-memory FileTreeSnapshot pruning & roll-up (updates Sunburst, Treemap, OutlineView, LargeFiles)
+                if let currentSnapshot = self.snapshot,
+                   (!succeededPathSet.isEmpty || !succeededContentDirSet.isEmpty) {
+                    let previousFocusedURL = currentSnapshot.url(for: self.focusedNodeID)
+                    let prunedSnapshot = currentSnapshot.pruning(
+                        deletedPaths: succeededPathSet,
+                        deletedContentDirectoryPaths: succeededContentDirSet
+                    )
+                    self.snapshot = prunedSnapshot
+                    self.hoveredNodeID = nil
+
+                    var cursorURL = previousFocusedURL
+                    var restoredID: NodeID?
+                    while restoredID == nil {
+                        restoredID = prunedSnapshot.nodeID(forPath: cursorURL.path)
+                        if restoredID != nil || cursorURL.path == prunedSnapshot.rootURL.path || cursorURL.path == "/" {
+                            break
+                        }
+                        cursorURL = cursorURL.deletingLastPathComponent()
+                    }
+                    self.focusedNodeID = restoredID ?? 0
+                }
+
+                // 3. Instant DuplicateGroups pruning (across any tab)
+                if !self.duplicateGroups.isEmpty && (!succeededPathSet.isEmpty || !succeededContentDirSet.isEmpty) {
+                    self.duplicateGroups = self.duplicateGroups.compactMap { group in
+                        let remaining = group.files.filter { entry in
+                            let path = entry.url.standardizedFileURL.path
+                            if succeededPathSet.contains(path) { return false }
+                            for dir in succeededContentDirSet {
+                                let prefix = dir == "/" ? "/" : dir + "/"
+                                if path.hasPrefix(prefix) { return false }
+                            }
+                            return FileManager.default.fileExists(atPath: path)
+                        }
+                        guard remaining.count >= 2 else { return nil }
+                        let normalized = remaining.enumerated().map { idx, item in
+                            DuplicateFileEntry(
+                                url: item.url,
+                                name: item.name,
+                                sizeBytes: item.sizeBytes,
+                                modificationDate: item.modificationDate,
+                                isRecommendedToKeep: idx == 0
+                            )
+                        }
+                        return DuplicateGroup(id: group.id, fileSizeBytes: group.fileSizeBytes, files: normalized)
+                    }
+                }
+
+                // 4. Refresh audit history & volume capacities (plus delayed APFS reclamation poll)
+                self.reloadAuditHistory()
+                self.refreshVolumes()
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    self.refreshVolumes()
+                }
+
+                // 5. Refresh Smart Clean & Apps inventories when populated or active
                 let hadAppOrOrphan = itemsToDelete.contains {
                     $0.id.hasPrefix("app:") || $0.id.hasPrefix("appitem:") || $0.id.hasPrefix("orphan:")
                 }
-                if self.selectedTab == .smartClean {
+                if self.selectedTab == .smartClean || !self.junkCandidates.isEmpty {
                     self.scanJunk()
                 }
-                if self.selectedTab == .apps || hadAppOrOrphan {
+                if self.selectedTab == .apps || hadAppOrOrphan || (!self.installedApps.isEmpty && !succeededPathSet.isEmpty) {
                     self.scanApps()
                 }
-                let deletedPaths = Set(itemsToDelete.map { $0.url.path })
-                if itemsToDelete.contains(where: { $0.id.hasPrefix("dup:") }) {
-                    self.duplicateGroups = self.duplicateGroups.compactMap { group in
-                        let remaining = group.files.filter { !deletedPaths.contains($0.url.path) }
-                        guard remaining.count >= 2 else { return nil }
-                        return DuplicateGroup(id: group.id, fileSizeBytes: group.fileSizeBytes, files: remaining)
+
+                // Auto-dismiss confirmation sheet after a short moment so user sees completion checkmark
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 750_000_000)
+                    if self.activeSheet == .cleanConfirmation && !self.isCleaning {
+                        self.activeSheet = nil
                     }
                 }
             }

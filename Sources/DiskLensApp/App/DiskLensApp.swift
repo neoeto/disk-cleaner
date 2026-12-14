@@ -40,6 +40,10 @@ final class DiskLensAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     func attach(window: NSWindow, viewModel: AppViewModel) {
         if self.viewModel == nil {
             self.viewModel = viewModel
+            viewModel.onRequestTerminateForUpdate = { [weak self] in
+                self?.isQuitting = true
+                NSApp.terminate(nil)
+            }
             self.menuBarController = MenuBarMonitorController(
                 viewModel: viewModel,
                 onShowMainWindow: { [weak self] in
@@ -106,6 +110,11 @@ struct DiskLensApp: App {
         .windowStyle(TitleBarWindowStyle())
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .appInfo) {
+                Button("检查更新...") {
+                    viewModel.checkForUpdates(userInitiated: true)
+                }
+            }
         }
     }
 }

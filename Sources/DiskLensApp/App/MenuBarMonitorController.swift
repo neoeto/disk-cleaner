@@ -43,6 +43,12 @@ final class MenuBarMonitorController: NSObject {
             }
             .store(in: &cancellables)
 
+        viewModel.$availableUpdate
+            .sink { [weak self] _ in
+                self?.refreshStatusBar()
+            }
+            .store(in: &cancellables)
+
         setEnabled(viewModel.showMenuBarMonitor)
     }
 
@@ -93,6 +99,17 @@ final class MenuBarMonitorController: NSObject {
 
         let menu = NSMenu()
 
+        if let update = viewModel.availableUpdate {
+            let updateItem = NSMenuItem(
+                title: "发现新版本 \(update.tagName) — 点击查看更新",
+                action: #selector(handleOpenUpdate),
+                keyEquivalent: ""
+            )
+            updateItem.target = self
+            menu.addItem(updateItem)
+            menu.addItem(.separator())
+        }
+
         if isLowSpace, let primary = primary {
             let warn = NSMenuItem(
                 title: "磁盘空间低于 \(viewModel.lowSpaceThresholdGB) GB（仅剩 \(ByteFormatting.format(primary.availableBytes))）",
@@ -127,6 +144,10 @@ final class MenuBarMonitorController: NSObject {
         menu.addItem(openDuplicates)
 
         menu.addItem(.separator())
+
+        let checkUpdates = NSMenuItem(title: "检查更新...", action: #selector(handleCheckUpdates), keyEquivalent: "")
+        checkUpdates.target = self
+        menu.addItem(checkUpdates)
 
         let settings = NSMenuItem(title: "偏好设置...", action: #selector(handleSettings), keyEquivalent: ",")
         settings.target = self
@@ -164,6 +185,16 @@ final class MenuBarMonitorController: NSObject {
     @objc private func handleSettings() {
         onShowMainWindow()
         viewModel.showSettingsSheet = true
+    }
+
+    @objc private func handleOpenUpdate() {
+        onShowMainWindow()
+        viewModel.activeSheet = .update
+    }
+
+    @objc private func handleCheckUpdates() {
+        onShowMainWindow()
+        viewModel.checkForUpdates(userInitiated: true)
     }
 
     @objc private func handleQuit() {
