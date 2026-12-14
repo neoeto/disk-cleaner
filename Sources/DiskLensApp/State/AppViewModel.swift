@@ -1,0 +1,717 @@
+import AppKit
+import CleanerKit
+import DiskCore
+import Foundation
+
+enum SidebarTab: String, CaseIterable, Identifiable {
+    case overview
+    case analyzer
+    case smartClean
+    case largeFiles
+    case duplicates
+    case apps
+    case history
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview: return "概览"
+        case .analyzer: return "空间分析"
+        case .smartClean: return "智能清理"
+        case .largeFiles: return "大文件与旧文件"
+        case .duplicates: return "重复文件"
+        case .apps: return "应用与残留"
+        case .history: return "清理记录"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .overview: return "internaldrive"
+        case .analyzer: return "chart.pie"
+        case .smartClean: return "sparkles"
+        case .largeFiles: return "doc.text.magnifyingglass"
+        case .duplicates: return "doc.on.doc"
+        case .apps: return "square.grid.2x2"
+        case .history: return "clock"
+        }
+    }
+}
+
+enum AppsSubTab: String, CaseIterable, Identifiable {
+    case installed
+    case leftovers
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .installed: return "已安装应用"
+        case .leftovers: return "孤儿残留"
+        }
+    }
+}
+
+enum AppSortOrder: String, CaseIterable, Identifiable {
+    case sizeDesc
+    case nameAsc
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sizeDesc: return "按总占用"
+        case .nameAsc: return "按名称"
+        }
+    }
+}
+
+enum LargeFileFilter: String, CaseIterable, Identifiable {
+    case all
+    case gt100MB
+    case gt500MB
+    case gt1GB
+    case old6Months
+    case video
+    case installer
+    case archive
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .gt100MB: return "> 100 MB"
+        case .gt500MB: return "> 500 MB"
+        case .gt1GB: return "> 1 GB"
+        case .old6Months: return "超过 6 个月"
+        case .video: return "视频"
+        case .installer: return "安装包"
+        case .archive: return "压缩包"
+        }
+    }
+}
+
+@MainActor
+final class AppViewModel: ObservableObject {
+    @Published var selectedTab: SidebarTab = .overview
+    @Published var volumes: [VolumeInfo] = []
+    @Published var selectedScanURL: URL
+    @Published var hasFullDiskAccess: Bool = false
+
+    // Space Analyzer state
+    @Published var isScanning: Bool = false
+    @Published var scanProgress: ScanProgress?
+    @Published var scanError: String?
+    @Published var snapshot: FileTreeSnapshot?
+    @Published var focusedNodeID: NodeID = 0
+    @Published var vizMode: VisualizationMode = .sunburst
+    @Published var sizeMetric: SizeMetric = .allocated
+    @Published var hoveredNodeID: NodeID?
+
+    // Smart Clean state
+    @Published var isScanningJunk: Bool = false
+    @Published var junkCandidates: [CleanCandidate] = []
+    @Published var showAdvancedDeveloperClean: Bool = false
+
+    // Large files state
+    @Published var largeFileFilter: LargeFileFilter = .all
+
+    // Duplicates state
+    @Published var duplicateRootURL: URL
+    @Published var duplicateMinBytes: Int64 = 1_000_000
+    @Published var isScanningDuplicates: Bool = false
+    @Published var duplicateProgress: DuplicateScanProgress?
+    @Published var duplicateGroups: [DuplicateGroup] = []
+    @Published var duplicateError: String?
+
+    // Apps & Leftovers state
+    @Published var isScanningApps: Bool = false
+    @Published var installedApps: [InstalledAppRecord] = []
+    @Published var orphanLeftovers: [OrphanLeftoverGroup] = []
+    @Published var appSearchQuery: String = ""
+    @Published var appSortOrder: AppSortOrder = .sizeDesc
+    @Published var appsSubTab: AppsSubTab = .installed
+
+    // Menu bar & Settings state
+    @Published var showMenuBarMonitor: Bool {
+        didSet { UserDefaults.standard.set(showMenuBarMonitor, forKey: Self.menuBarKey) }
+    }
+    @Published var lowSpaceThresholdGB: Int {
+        didSet { UserDefaults.standard.set(lowSpaceThresholdGB, forKey: Self.lowSpaceThresholdKey) }
+    }
+    @Published var showSettingsSheet: Bool = false
+
+    // Collector & Deletion state
+    @Published var collectorItems: [CollectorItem] = []
+    @Published var showCleanConfirmation: Bool = false
+    @Published var isCleaning: Bool = false
+    @Published var lastCleanBanner: String?
+    @Published var auditEntries: [AuditLogEntry] = []
+
+    private static let menuBarKey = "DiskLens.showMenuBarMonitor"
+    private static let lowSpaceThresholdKey = "DiskLens.lowSpaceThresholdGB"
+
+    private let volumeService = VolumeService()
+    private let permissionService = PermissionService()
+    private let scanner = FastScanner()
+    private let junkScanner = JunkRuleScanner()
+    private let appInventoryScanner = AppInventoryScanner()
+    private let duplicateFinder = DuplicateFinder()
+    private let safetyGuard = PathSafetyGuard()
+    private let auditStore = AuditLogStore()
+    private lazy var deletionService = SafeDeletionService(safetyGuard: safetyGuard, auditStore: auditStore)
+    private var activeCancellation: ScanCancellationToken?
+    private var duplicateCancellation: ScanCancellationToken?
+
+    init() {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        self.selectedScanURL = home
+        self.duplicateRootURL = home
+        if UserDefaults.standard.object(forKey: Self.menuBarKey) == nil {
+            self.showMenuBarMonitor = true
+        } else {
+            self.showMenuBarMonitor = UserDefaults.standard.bool(forKey: Self.menuBarKey)
+        }
+        let savedThreshold = UserDefaults.standard.integer(forKey: Self.lowSpaceThresholdKey)
+        self.lowSpaceThresholdGB = savedThreshold > 0 ? savedThreshold : 20
+
+        refreshVolumes()
+        checkPermissions()
+        reloadAuditHistory()
+    }
+
+    var primaryVolume: VolumeInfo? {
+        volumes.first(where: { $0.isRoot }) ?? volumes.first
+    }
+
+    var collectorTotalBytes: Int64 {
+        collectorItems.reduce(Int64(0)) { $0 + $1.sizeBytes }
+    }
+
+    var collectedIDs: Set<String> {
+        Set(collectorItems.map { $0.id })
+    }
+
+    var totalHistoryBytesFreed: Int64 {
+        auditEntries.filter { $0.succeeded }.reduce(Int64(0)) { $0 + $1.bytesFreed }
+    }
+
+    var fdaSettingsHint: String {
+        permissionService.settingsNavigationHint
+    }
+
+    func refreshVolumes() {
+        volumes = volumeService.listMountedVolumes()
+    }
+
+    func checkPermissions() {
+        hasFullDiskAccess = permissionService.hasFullDiskAccess()
+    }
+
+    func openFDASettings() {
+        NSWorkspace.shared.open(permissionService.fullDiskAccessSettingsURL)
+    }
+
+    func reloadAuditHistory() {
+        auditEntries = auditStore.loadAll()
+    }
+
+    // MARK: - Disk Scan
+    func startScan(url: URL? = nil) {
+        let targetURL = (url ?? selectedScanURL).standardizedFileURL
+        selectedScanURL = targetURL
+        selectedTab = .analyzer
+
+        activeCancellation?.cancel()
+        let token = ScanCancellationToken()
+        activeCancellation = token
+
+        isScanning = true
+        scanError = nil
+        scanProgress = ScanProgress(scannedBytes: 0, scannedFiles: 0, scannedDirectories: 0, currentPath: targetURL.path)
+        hoveredNodeID = nil
+
+        Task {
+            do {
+                let result = try await scanner.scan(rootURL: targetURL, cancellation: token) { progress in
+                    Task { @MainActor in
+                        self.scanProgress = progress
+                    }
+                }
+                self.snapshot = result
+                self.focusedNodeID = 0
+                self.isScanning = false
+                self.activeCancellation = nil
+            } catch is CancellationError {
+                self.isScanning = false
+                self.activeCancellation = nil
+            } catch FastScannerError.cancelled {
+                self.isScanning = false
+                self.activeCancellation = nil
+            } catch {
+                self.scanError = error.localizedDescription
+                self.isScanning = false
+                self.activeCancellation = nil
+            }
+        }
+    }
+
+    func cancelScan() {
+        activeCancellation?.cancel()
+        isScanning = false
+    }
+
+    func chooseCustomFolderAndScan() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "扫描此目录"
+        panel.message = "选择要分析磁盘空间占用的文件夹或宗卷"
+        if panel.runModal() == .OK, let url = panel.url {
+            startScan(url: url)
+        }
+    }
+
+    // MARK: - Space Navigation
+    func drillDown(to nodeID: NodeID) {
+        guard let snapshot = snapshot,
+              let node = snapshot.node(for: nodeID),
+              node.isDirectory else { return }
+        focusedNodeID = nodeID
+        hoveredNodeID = nil
+    }
+
+    func drillUp() {
+        guard let snapshot = snapshot,
+              let current = snapshot.node(for: focusedNodeID),
+              current.parentID >= 0 else { return }
+        focusedNodeID = current.parentID
+        hoveredNodeID = nil
+    }
+
+    func jumpToAncestor(_ nodeID: NodeID) {
+        focusedNodeID = nodeID
+        hoveredNodeID = nil
+    }
+
+    func showInFinder(nodeID: NodeID) {
+        guard let snapshot = snapshot else { return }
+        let url = snapshot.url(for: nodeID)
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func quickLook(nodeID: NodeID) {
+        guard let snapshot = snapshot else { return }
+        let url = snapshot.url(for: nodeID)
+        QuickLookController.shared.preview(url: url)
+    }
+
+    // MARK: - Smart Clean
+    func scanJunk() {
+        guard !isScanningJunk else { return }
+        isScanningJunk = true
+        Task {
+            let results = await junkScanner.scanAll()
+            self.junkCandidates = results
+            self.isScanningJunk = false
+        }
+    }
+
+    func selectAllSafeJunk() {
+        let safeCandidates = junkCandidates.filter {
+            $0.riskLevel == .safe && $0.category != .advancedDeveloper
+        }
+        for candidate in safeCandidates {
+            let itemID = "junk:\(candidate.id)"
+            if !collectorItems.contains(where: { $0.id == itemID }) {
+                collectorItems.append(CollectorItem(
+                    id: itemID,
+                    displayName: candidate.title,
+                    subtitle: candidate.subtitle,
+                    url: candidate.url,
+                    sizeBytes: candidate.sizeBytes,
+                    riskLevel: candidate.riskLevel,
+                    deleteContentsOnly: candidate.deleteContentsOnly
+                ))
+            }
+        }
+    }
+
+    // MARK: - Duplicate Finder
+    func startDuplicateScan(url: URL? = nil) {
+        let target = (url ?? duplicateRootURL).standardizedFileURL
+        duplicateRootURL = target
+
+        duplicateCancellation?.cancel()
+        let token = ScanCancellationToken()
+        duplicateCancellation = token
+
+        isScanningDuplicates = true
+        duplicateError = nil
+        duplicateProgress = nil
+        let minBytes = duplicateMinBytes
+
+        Task {
+            do {
+                let groups = try await duplicateFinder.findDuplicates(
+                    in: target,
+                    minFileBytes: minBytes,
+                    cancellation: token
+                ) { progress in
+                    Task { @MainActor in
+                        self.duplicateProgress = progress
+                    }
+                }
+                self.duplicateGroups = groups
+                self.isScanningDuplicates = false
+                self.duplicateCancellation = nil
+            } catch is CancellationError {
+                self.isScanningDuplicates = false
+                self.duplicateCancellation = nil
+            } catch FastScannerError.cancelled {
+                self.isScanningDuplicates = false
+                self.duplicateCancellation = nil
+            } catch {
+                self.duplicateError = error.localizedDescription
+                self.isScanningDuplicates = false
+                self.duplicateCancellation = nil
+            }
+        }
+    }
+
+    func cancelDuplicateScan() {
+        duplicateCancellation?.cancel()
+        isScanningDuplicates = false
+    }
+
+    func chooseDuplicateFolderAndScan() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "查重此目录"
+        panel.message = "选择要扫描重复文件的目录"
+        if panel.runModal() == .OK, let url = panel.url {
+            startDuplicateScan(url: url)
+        }
+    }
+
+    func isDuplicateCollected(_ entry: DuplicateFileEntry) -> Bool {
+        collectedIDs.contains("dup:\(entry.url.path)")
+    }
+
+    func toggleCollectDuplicate(_ entry: DuplicateFileEntry) {
+        let risk = safetyGuard.classify(url: entry.url)
+        guard risk != .protected else { return }
+
+        let itemID = "dup:\(entry.url.path)"
+        if let idx = collectorItems.firstIndex(where: { $0.id == itemID }) {
+            collectorItems.remove(at: idx)
+        } else {
+            collectorItems.append(CollectorItem(
+                id: itemID,
+                displayName: "\(entry.name)（重复副本）",
+                subtitle: entry.url.path,
+                url: entry.url,
+                sizeBytes: entry.sizeBytes,
+                riskLevel: risk,
+                deleteContentsOnly: false
+            ))
+        }
+    }
+
+    func selectRedundantDuplicatesKeepOne() {
+        for group in duplicateGroups {
+            let uncollectedCount = group.files.filter { !isDuplicateCollected($0) }.count
+            guard uncollectedCount > 1 else { continue }
+
+            // Always keep the recommended copy (or the first copy if none flagged)
+            let keeperID = group.files.first(where: { $0.isRecommendedToKeep })?.id ?? group.files.first?.id
+            for entry in group.files where entry.id != keeperID {
+                let risk = safetyGuard.classify(url: entry.url)
+                guard risk != .protected else { continue }
+                let itemID = "dup:\(entry.url.path)"
+                if !collectorItems.contains(where: { $0.id == itemID }) {
+                    collectorItems.append(CollectorItem(
+                        id: itemID,
+                        displayName: "\(entry.name)（重复副本）",
+                        subtitle: entry.url.path,
+                        url: entry.url,
+                        sizeBytes: entry.sizeBytes,
+                        riskLevel: risk,
+                        deleteContentsOnly: false
+                    ))
+                }
+            }
+        }
+    }
+
+    // MARK: - Apps & Leftovers
+    func scanApps() {
+        guard !isScanningApps else { return }
+        isScanningApps = true
+        let runningIDs = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+        Task {
+            let result = await appInventoryScanner.scan(runningBundleIDs: runningIDs)
+            self.installedApps = result.installedApps
+            self.orphanLeftovers = result.orphanLeftovers
+            self.isScanningApps = false
+        }
+    }
+
+    func filteredInstalledApps() -> [InstalledAppRecord] {
+        let query = appSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let filtered = query.isEmpty ? installedApps : installedApps.filter {
+            $0.name.lowercased().contains(query) || $0.bundleIdentifier.lowercased().contains(query)
+        }
+        switch appSortOrder {
+        case .sizeDesc:
+            return filtered.sorted { $0.totalBytes > $1.totalBytes }
+        case .nameAsc:
+            return filtered.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+    }
+
+    func filteredOrphanLeftovers() -> [OrphanLeftoverGroup] {
+        let query = appSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return orphanLeftovers }
+        return orphanLeftovers.filter {
+            $0.inferredAppName.lowercased().contains(query) || $0.bundleIdentifier.lowercased().contains(query)
+        }
+    }
+
+    func isFullAppCollected(_ app: InstalledAppRecord) -> Bool {
+        collectedIDs.contains("app:\(app.bundleURL.path)")
+    }
+
+    func toggleCollectFullApp(_ app: InstalledAppRecord) {
+        guard !app.isProtectedSystemApp else { return }
+        let bundleItemID = "app:\(app.bundleURL.path)"
+        let associatedIDs = Set(app.associatedItems.map { "appitem:\($0.url.path)" })
+
+        if isFullAppCollected(app) {
+            collectorItems.removeAll { $0.id == bundleItemID || associatedIDs.contains($0.id) }
+        } else {
+            if !collectorItems.contains(where: { $0.id == bundleItemID }) {
+                collectorItems.append(CollectorItem(
+                    id: bundleItemID,
+                    displayName: "\(app.name).app（应用本体）",
+                    subtitle: app.bundleURL.path,
+                    url: app.bundleURL,
+                    sizeBytes: app.appBundleBytes,
+                    riskLevel: .review,
+                    deleteContentsOnly: false,
+                    isRunningAppWarning: app.isRunning
+                ))
+            }
+            for item in app.associatedItems {
+                let itemID = "appitem:\(item.url.path)"
+                if !collectorItems.contains(where: { $0.id == itemID }) {
+                    collectorItems.append(CollectorItem(
+                        id: itemID,
+                        displayName: "\(app.name) · \(item.kind.displayName)",
+                        subtitle: item.url.path,
+                        url: item.url,
+                        sizeBytes: item.sizeBytes,
+                        riskLevel: .review,
+                        deleteContentsOnly: false,
+                        isRunningAppWarning: app.isRunning
+                    ))
+                }
+            }
+        }
+    }
+
+    func isAppAssociatedItemCollected(_ item: AppAssociatedItem) -> Bool {
+        collectedIDs.contains("appitem:\(item.url.path)")
+    }
+
+    func toggleCollectAppItem(app: InstalledAppRecord, item: AppAssociatedItem) {
+        let itemID = "appitem:\(item.url.path)"
+        if let idx = collectorItems.firstIndex(where: { $0.id == itemID }) {
+            collectorItems.remove(at: idx)
+        } else {
+            collectorItems.append(CollectorItem(
+                id: itemID,
+                displayName: "\(app.name) · \(item.kind.displayName)",
+                subtitle: item.url.path,
+                url: item.url,
+                sizeBytes: item.sizeBytes,
+                riskLevel: .review,
+                deleteContentsOnly: false,
+                isRunningAppWarning: app.isRunning
+            ))
+        }
+    }
+
+    func isOrphanGroupCollected(_ group: OrphanLeftoverGroup) -> Bool {
+        guard !group.items.isEmpty else { return false }
+        return group.items.allSatisfy { collectedIDs.contains("orphan:\($0.url.path)") }
+    }
+
+    func toggleCollectOrphanGroup(_ group: OrphanLeftoverGroup) {
+        let groupIDs = Set(group.items.map { "orphan:\($0.url.path)" })
+        if isOrphanGroupCollected(group) {
+            collectorItems.removeAll { groupIDs.contains($0.id) }
+        } else {
+            for item in group.items {
+                let itemID = "orphan:\(item.url.path)"
+                if !collectorItems.contains(where: { $0.id == itemID }) {
+                    collectorItems.append(CollectorItem(
+                        id: itemID,
+                        displayName: "\(group.inferredAppName) 残留 · \(item.kind.displayName)",
+                        subtitle: item.url.path,
+                        url: item.url,
+                        sizeBytes: item.sizeBytes,
+                        riskLevel: .review,
+                        deleteContentsOnly: false
+                    ))
+                }
+            }
+        }
+    }
+
+    // MARK: - Collector Management
+    func toggleCollector(nodeID: NodeID) {
+        guard let snapshot = snapshot, let node = snapshot.node(for: nodeID) else { return }
+        let url = snapshot.url(for: nodeID)
+        let risk = safetyGuard.classify(url: url)
+        guard risk != .protected else { return }
+
+        let itemID = "node:\(nodeID)"
+        if let idx = collectorItems.firstIndex(where: { $0.id == itemID }) {
+            collectorItems.remove(at: idx)
+        } else {
+            let item = CollectorItem(
+                id: itemID,
+                displayName: node.name,
+                subtitle: url.path,
+                url: url,
+                sizeBytes: node.size(using: sizeMetric),
+                riskLevel: risk,
+                deleteContentsOnly: false
+            )
+            collectorItems.append(item)
+        }
+    }
+
+    func toggleCollector(candidate: CleanCandidate) {
+        guard candidate.riskLevel != .protected else { return }
+        let itemID = "junk:\(candidate.id)"
+        if let idx = collectorItems.firstIndex(where: { $0.id == itemID }) {
+            collectorItems.remove(at: idx)
+        } else {
+            let item = CollectorItem(
+                id: itemID,
+                displayName: candidate.title,
+                subtitle: candidate.subtitle,
+                url: candidate.url,
+                sizeBytes: candidate.sizeBytes,
+                riskLevel: candidate.riskLevel,
+                deleteContentsOnly: candidate.deleteContentsOnly
+            )
+            collectorItems.append(item)
+        }
+    }
+
+    func isCollected(candidate: CleanCandidate) -> Bool {
+        collectedIDs.contains("junk:\(candidate.id)")
+    }
+
+    func isCollected(nodeID: NodeID) -> Bool {
+        collectedIDs.contains("node:\(nodeID)")
+    }
+
+    func clearCollector() {
+        collectorItems.removeAll()
+    }
+
+    func executeClean(permanent: Bool) {
+        guard !collectorItems.isEmpty else { return }
+        isCleaning = true
+        let itemsToDelete = collectorItems
+        let mode: DeletionMode = permanent ? .permanent : .trash
+
+        Task.detached(priority: .userInitiated) { [deletionService] in
+            let targets = itemsToDelete.map {
+                DeletionTarget(
+                    url: $0.url,
+                    displayName: $0.displayName,
+                    estimatedBytes: $0.sizeBytes,
+                    deleteContentsOnly: $0.deleteContentsOnly
+                )
+            }
+            let summary = deletionService.delete(targets: targets, mode: mode)
+
+            await MainActor.run {
+                self.isCleaning = false
+                self.showCleanConfirmation = false
+                self.collectorItems.removeAll()
+                self.reloadAuditHistory()
+                self.refreshVolumes()
+
+                let freedText = ByteFormatting.format(summary.totalBytesFreed)
+                if summary.failedItems.isEmpty {
+                    self.lastCleanBanner = "清理完成：已处理 \(summary.succeededCount) 项，释放约 \(freedText)"
+                } else {
+                    self.lastCleanBanner = "已完成 \(summary.succeededCount) 项（释放 \(freedText)），\(summary.failedItems.count) 项因权限或占用跳过"
+                }
+
+                // Refresh junk or apps list if needed
+                let hadAppOrOrphan = itemsToDelete.contains {
+                    $0.id.hasPrefix("app:") || $0.id.hasPrefix("appitem:") || $0.id.hasPrefix("orphan:")
+                }
+                if self.selectedTab == .smartClean {
+                    self.scanJunk()
+                }
+                if self.selectedTab == .apps || hadAppOrOrphan {
+                    self.scanApps()
+                }
+                let deletedPaths = Set(itemsToDelete.map { $0.url.path })
+                if itemsToDelete.contains(where: { $0.id.hasPrefix("dup:") }) {
+                    self.duplicateGroups = self.duplicateGroups.compactMap { group in
+                        let remaining = group.files.filter { !deletedPaths.contains($0.url.path) }
+                        guard remaining.count >= 2 else { return nil }
+                        return DuplicateGroup(id: group.id, fileSizeBytes: group.fileSizeBytes, files: remaining)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Large Files Query
+    func filteredLargeFiles() -> [FileNode] {
+        guard let snapshot = snapshot else { return [] }
+        let baseMin: Int64
+        switch largeFileFilter {
+        case .gt500MB: baseMin = 500_000_000
+        case .gt1GB: baseMin = 1_000_000_000
+        default: baseMin = 100_000_000
+        }
+
+        let candidates = snapshot.topLargeFiles(limit: 300, minBytes: baseMin, metric: sizeMetric)
+        let sixMonthsAgo = Date().timeIntervalSince1970 - (180 * 24 * 3600)
+        let videoExts: Set<String> = ["mov", "mp4", "mkv", "avi", "m4v", "prores"]
+        let installerExts: Set<String> = ["dmg", "pkg", "iso", "app"]
+        let archiveExts: Set<String> = ["zip", "tar", "gz", "rar", "7z", "xz"]
+
+        return candidates.filter { node in
+            let ext = (node.name as NSString).pathExtension.lowercased()
+            switch largeFileFilter {
+            case .all, .gt100MB, .gt500MB, .gt1GB:
+                return true
+            case .old6Months:
+                return node.accessDate > 0 && node.accessDate <= sixMonthsAgo
+            case .video:
+                return videoExts.contains(ext)
+            case .installer:
+                return installerExts.contains(ext)
+            case .archive:
+                return archiveExts.contains(ext)
+            }
+        }
+    }
+}

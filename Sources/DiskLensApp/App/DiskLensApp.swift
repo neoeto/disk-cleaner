@@ -1,0 +1,111 @@
+import AppKit
+import SwiftUI
+
+final class DiskLensAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var viewModel: AppViewModel?
+    private var menuBarController: MenuBarMonitorController?
+    private weak var mainWindow: NSWindow?
+    private var isQuitting = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        isQuitting = true
+        return .terminateNow
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(viewModel?.showMenuBarMonitor ?? false)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            showMainWindow()
+        }
+        return true
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if !isQuitting && (viewModel?.showMenuBarMonitor ?? false) {
+            sender.orderOut(nil)
+            return false
+        }
+        return true
+    }
+
+    @MainActor
+    func attach(window: NSWindow, viewModel: AppViewModel) {
+        if self.viewModel == nil {
+            self.viewModel = viewModel
+            self.menuBarController = MenuBarMonitorController(
+                viewModel: viewModel,
+                onShowMainWindow: { [weak self] in
+                    self?.showMainWindow()
+                },
+                onQuit: { [weak self] in
+                    self?.isQuitting = true
+                    NSApp.terminate(nil)
+                }
+            )
+        }
+        if self.mainWindow !== window {
+            self.mainWindow = window
+            window.delegate = self
+        }
+    }
+
+    func showMainWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let window = mainWindow {
+            window.makeKeyAndOrderFront(nil)
+        } else if let first = NSApp.windows.first {
+            mainWindow = first
+            first.delegate = self
+            first.makeKeyAndOrderFront(nil)
+        }
+    }
+}
+
+private struct WindowBridgeView: NSViewRepresentable {
+    let onWindow: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            if let window = view.window {
+                onWindow(window)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if let window = nsView.window {
+            DispatchQueue.main.async {
+                onWindow(window)
+            }
+        }
+    }
+}
+
+@main
+struct DiskLensApp: App {
+    @NSApplicationDelegateAdaptor(DiskLensAppDelegate.self) private var appDelegate
+    @StateObject private var viewModel = AppViewModel()
+
+    var body: some Scene {
+        WindowGroup("DiskLens") {
+            MainWindowView(viewModel: viewModel)
+                .background(WindowBridgeView { window in
+                    appDelegate.attach(window: window, viewModel: viewModel)
+                })
+        }
+        .windowStyle(TitleBarWindowStyle())
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+        }
+    }
+}

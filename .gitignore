@@ -1,0 +1,9 @@
+.build/
+build/
+.local-signing/
+*.p12
+*.key
+*.pem
+.DS_Store
+.swiftpm/
+DerivedData/

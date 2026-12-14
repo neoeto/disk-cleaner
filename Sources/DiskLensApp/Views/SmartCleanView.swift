@@ -1,0 +1,209 @@
+import CleanerKit
+import DiskCore
+import SwiftUI
+
+struct SmartCleanView: View {
+    @ObservedObject var viewModel: AppViewModel
+
+    private let primaryCategories: [CleanCategoryID] = [
+        .appAndBrowserCaches,
+        .logsAndReports,
+        .mailAndMessaging,
+        .trashAndOldInstallers
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            Divider()
+
+            if viewModel.isScanningJunk {
+                VStack(spacing: 12) {
+                    Spacer()
+                    ProgressView()
+                    Text("正在检查缓存、日志与过期安装包...")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.junkCandidates.isEmpty {
+                VStack(spacing: 12) {
+                    Spacer()
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 34, weight: .light))
+                        .foregroundColor(NativeTheme.accent)
+                    Text("尚未扫描垃圾文件，或系统当前非常干净")
+                        .font(.system(size: 14, weight: .semibold))
+                    Button("立即扫描可清理项") {
+                        viewModel.scanJunk()
+                    }
+                    .buttonStyle(PrimaryAccentButtonStyle())
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(primaryCategories, id: \.self) { category in
+                            let items = viewModel.junkCandidates.filter { $0.category == category }
+                            if !items.isEmpty {
+                                categoryCard(category: category, items: items)
+                            }
+                        }
+
+                        // Collapsed Advanced Developer Caches
+                        let devItems = viewModel.junkCandidates.filter { $0.category == .advancedDeveloper }
+                        if !devItems.isEmpty {
+                            advancedDeveloperCard(items: devItems)
+                        }
+                    }
+                    .padding(20)
+                }
+            }
+        }
+        .background(NativeTheme.canvas)
+        .onAppear {
+            if viewModel.junkCandidates.isEmpty && !viewModel.isScanningJunk {
+                viewModel.scanJunk()
+            }
+        }
+    }
+
+    private var headerBar: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("智能清理")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("仅展示可安全处理的缓存、日志与旧安装包，自动保护个人文稿与系统核心")
+                    .font(.system(size: 11.5))
+                    .foregroundColor(NativeTheme.secondaryText)
+            }
+            Spacer()
+            if !viewModel.junkCandidates.isEmpty {
+                Button("一键勾选全部安全项") {
+                    viewModel.selectAllSafeJunk()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+            }
+            Button(action: { viewModel.scanJunk() }) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.clockwise")
+                    Text("重新扫描")
+                }
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .disabled(viewModel.isScanningJunk)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(NativeTheme.card)
+    }
+
+    private func categoryCard(category: CleanCategoryID, items: [CleanCandidate]) -> some View {
+        let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        let risk = items.first?.riskLevel ?? .safe
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(category.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+                Text(risk.displayName)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(NativeTheme.riskColor(risk))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5)
+                            .fill(NativeTheme.riskBackground(risk))
+                    )
+                Spacer()
+                Text(ByteFormatting.format(total))
+                    .font(NativeTheme.monospacedDigit(size: 13, weight: .bold))
+                    .foregroundColor(NativeTheme.primaryText)
+            }
+
+            Text(category.description)
+                .font(.system(size: 11.5))
+                .foregroundColor(NativeTheme.secondaryText)
+
+            Divider()
+
+            VStack(spacing: 6) {
+                ForEach(items) { item in
+                    candidateRow(item)
+                }
+            }
+        }
+        .styleACard()
+    }
+
+    private func advancedDeveloperCard(items: [CleanCandidate]) -> some View {
+        let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
+        return VStack(alignment: .leading, spacing: 10) {
+            Button(action: { viewModel.showAdvancedDeveloperClean.toggle() }) {
+                HStack {
+                    Text(CleanCategoryID.advancedDeveloper.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Text("发现 \(ByteFormatting.format(total))")
+                        .font(NativeTheme.monospacedDigit(size: 11.5))
+                        .foregroundColor(NativeTheme.secondaryText)
+                    Spacer()
+                    Image(systemName: viewModel.showAdvancedDeveloperClean ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                }
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            if viewModel.showAdvancedDeveloperClean {
+                Divider()
+                VStack(spacing: 6) {
+                    ForEach(items) { item in
+                        candidateRow(item)
+                    }
+                }
+            }
+        }
+        .styleACard()
+    }
+
+    private func candidateRow(_ item: CleanCandidate) -> some View {
+        let checked = viewModel.isCollected(candidate: item)
+        return HStack(spacing: 10) {
+            Button(action: { viewModel.toggleCollector(candidate: item) }) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 15))
+                    .foregroundColor(checked ? NativeTheme.accent : NativeTheme.tertiaryText)
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundColor(NativeTheme.primaryText)
+                Text("\(item.subtitle) · \(item.itemCount) 项")
+                    .font(.system(size: 11))
+                    .foregroundColor(NativeTheme.tertiaryText)
+            }
+
+            Spacer()
+
+            Button(action: { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }) {
+                Image(systemName: "arrow.up.right.square")
+                    .font(.system(size: 12))
+                    .foregroundColor(NativeTheme.secondaryText)
+            }
+            .buttonStyle(PlainButtonStyle())
+            .help("在 Finder 中显示")
+
+            Text(ByteFormatting.format(item.sizeBytes))
+                .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
+                .foregroundColor(NativeTheme.primaryText)
+                .frame(width: 84, alignment: .trailing)
+        }
+        .padding(.vertical, 4)
+    }
+}
