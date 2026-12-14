@@ -175,23 +175,23 @@ struct GlassAppearance: Equatable {
     }
 
     var canvasTintAlpha: Double {
-        isGlassActive ? (0.92 - normalized * 0.78) : 1.0
+        isGlassActive ? (0.88 - normalized * 0.76) : 1.0
     }
 
     var sidebarTintAlpha: Double {
-        isGlassActive ? (0.95 - normalized * 0.71) : 1.0
+        isGlassActive ? (0.46 - normalized * 0.36) : 1.0
     }
 
     var cardTintAlpha: Double {
-        isGlassActive ? (0.97 - normalized * 0.69) : 1.0
+        isGlassActive ? (0.86 - normalized * 0.66) : 1.0
     }
 
     var headerTintAlpha: Double {
-        isGlassActive ? (0.95 - normalized * 0.65) : 1.0
+        isGlassActive ? (0.48 - normalized * 0.38) : 1.0
     }
 
     var modalTintAlpha: Double {
-        isGlassActive ? (0.96 - normalized * 0.58) : 1.0
+        isGlassActive ? (0.90 - normalized * 0.60) : 1.0
     }
 
     var popoverTintAlpha: Double {

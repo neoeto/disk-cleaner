@@ -8,7 +8,7 @@ struct MainWindowView: View {
     var body: some View {
         ZStack {
             GlassSurfaceBackground(role: .windowCanvas)
-                .edgesIgnoringSafeArea(.top)
+                .edgesIgnoringSafeArea(.all)
 
             VStack(spacing: 0) {
                 HStack(spacing: 0) {

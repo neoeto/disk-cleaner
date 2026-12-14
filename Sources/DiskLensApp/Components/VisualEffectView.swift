@@ -195,23 +195,25 @@ struct GlassSurfaceBackground: View {
     var body: some View {
         if glass.isGlassActive {
             ZStack {
-                VisualEffectView(
-                    material: material,
-                    blendingMode: baseBlendingMode,
-                    state: .active
-                )
-                if usesBackdropLayer && glass.hasColorBackdrop {
-                    RandomColorBlocksView(
-                        preset: glass.backdropPreset,
-                        seed: glass.backdropSeed,
-                        intensity: glass.backdropIntensity
-                    )
+                if usesRootVisualEffect {
                     VisualEffectView(
-                        material: .hudWindow,
-                        blendingMode: .withinWindow,
+                        material: material,
+                        blendingMode: .behindWindow,
                         state: .active
                     )
-                    .opacity(0.45)
+                    if usesBackdropLayer && glass.hasColorBackdrop {
+                        RandomColorBlocksView(
+                            preset: glass.backdropPreset,
+                            seed: glass.backdropSeed,
+                            intensity: glass.backdropIntensity
+                        )
+                        VisualEffectView(
+                            material: .hudWindow,
+                            blendingMode: .withinWindow,
+                            state: .active
+                        )
+                        .opacity(0.45)
+                    }
                 }
                 tintColor
             }
@@ -220,15 +222,12 @@ struct GlassSurfaceBackground: View {
         }
     }
 
-    private var usesBackdropLayer: Bool {
-        role == .windowCanvas || role == .modalSheet
+    private var usesRootVisualEffect: Bool {
+        role == .windowCanvas || role == .modalSheet || role == .popover
     }
 
-    private var baseBlendingMode: NSVisualEffectView.BlendingMode {
-        if !usesBackdropLayer && role != .popover && glass.hasColorBackdrop {
-            return .withinWindow
-        }
-        return .behindWindow
+    private var usesBackdropLayer: Bool {
+        role == .windowCanvas || role == .modalSheet
     }
 
     private var material: NSVisualEffectView.Material {
