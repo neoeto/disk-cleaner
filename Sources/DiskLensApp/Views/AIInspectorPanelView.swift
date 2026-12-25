@@ -1,0 +1,740 @@
+import AppKit
+import CleanerKit
+import DiskCore
+import SwiftUI
+
+/// Isolated host so opening/closing or streaming tokens inside the AI Inspector never invalidates `MainWindowView`.
+struct AIInspectorHostView: View {
+    @ObservedObject var viewModel: AppViewModel
+    @ObservedObject var aiViewModel: AIAdvisorViewModel
+    let panelWidth: CGFloat
+    let isOverlay: Bool
+
+    var body: some View {
+        if aiViewModel.isPanelVisible {
+            HStack(spacing: 0) {
+                GlassDivider(vertical: true)
+                AIInspectorPanelView(
+                    viewModel: viewModel,
+                    aiViewModel: aiViewModel,
+                    isOverlay: isOverlay
+                )
+                .frame(width: panelWidth)
+                .frame(maxHeight: .infinity)
+            }
+            .shadow(
+                color: isOverlay ? Color.black.opacity(0.22) : Color.clear,
+                radius: isOverlay ? 14 : 0,
+                x: isOverlay ? -4 : 0,
+                y: 0
+            )
+            .transition(.move(edge: .trailing))
+        }
+    }
+}
+
+struct AIInspectorPanelView: View {
+    @ObservedObject var viewModel: AppViewModel
+    @ObservedObject var aiViewModel: AIAdvisorViewModel
+    var isOverlay: Bool = false
+    @State private var showSanitizedPayload = false
+    @State private var copiedFeedback = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            panelHeader
+            GlassDivider()
+
+            if let target = aiViewModel.currentTarget {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            targetSummaryCard(target)
+                            analysisSection(target)
+                            privacyContextDisclosure(target.context)
+                            conversationSection(target)
+                            Color.clear
+                                .frame(height: 1)
+                                .id("ai_chat_bottom")
+                        }
+                        .padding(11)
+                    }
+                    .onChange(of: aiViewModel.messages.count) { _ in
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo("ai_chat_bottom", anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: aiViewModel.messages.last?.content.count ?? 0) { _ in
+                        if aiViewModel.isStreamingReply {
+                            proxy.scrollTo("ai_chat_bottom", anchor: .bottom)
+                        }
+                    }
+                }
+
+                GlassDivider()
+                followUpComposer
+            } else {
+                emptyInspectorState
+            }
+        }
+        .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+        .background(GlassSurfaceBackground(role: isOverlay ? .overlayDrawer : .sidebar))
+        .clipped()
+    }
+
+    // MARK: - Top Header
+    private var panelHeader: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundColor(NativeTheme.accent)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("AI 文件顾问")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+                Text(aiViewModel.isAIConfigured
+                     ? "\(aiViewModel.providerPreset.displayName) · \(aiViewModel.model)"
+                     : "本地知识库模式（未配置 AI）")
+                    .font(.system(size: 10))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 2) {
+                if aiViewModel.currentTarget != nil {
+                    Button(action: { aiViewModel.reanalyzeCurrentTarget() }) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(NativeTheme.secondaryText)
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .disabled(aiViewModel.isAnalyzing)
+                    .help("重新分析此路径")
+                }
+
+                Button(action: { aiViewModel.onOpenAISettings?() }) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("配置 AI 模型与 API Key")
+
+                Button(action: { aiViewModel.closePanel() }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("关闭 AI 顾问面板")
+            }
+            .fixedSize()
+            .layoutPriority(1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
+    }
+
+    // MARK: - Target Summary Card
+    private func targetSummaryCard(_ target: AIInspectionTarget) -> some View {
+        let isCollected = viewModel.isInspectionTargetCollected(target)
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 9) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: target.url.path))
+                    .resizable()
+                    .frame(width: 28, height: 28)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(target.displayName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(target.context.sanitizedPath)
+                        .font(.system(size: 10.5))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                Spacer()
+            }
+
+            HStack(spacing: 6) {
+                Text(ByteFormatting.format(target.sizeBytes))
+                    .font(NativeTheme.monospacedDigit(size: 11.5, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(NativeTheme.glassSubSurface)
+                    )
+
+                Text(target.context.itemTypeDescription)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(NativeTheme.secondaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(NativeTheme.glassSubSurface)
+                    )
+
+                if let count = target.context.childCount, target.context.isDirectory {
+                    Text("\(count) 项")
+                        .font(NativeTheme.monospacedDigit(size: 10.5))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                }
+
+                Spacer()
+
+                Button(action: { QuickLookController.shared.preview(url: target.url) }) {
+                    Image(systemName: "eye")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.secondaryText)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("快速预览 (Quick Look)")
+
+                Button(action: { NSWorkspace.shared.activateFileViewerSelecting([target.url]) }) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.secondaryText)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("在 Finder 中显示")
+            }
+
+            if target.canBeCollected {
+                Button(action: { viewModel.toggleCollectInspectionTarget(target) }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: isCollected ? "checkmark.circle.fill" : "trash")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(isCollected ? "已加入待清理篮子（点击移出）" : "加入待清理篮子（先移至废纸篓）")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Spacer()
+                    }
+                    .foregroundColor(isCollected ? NativeTheme.accent : .white)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(isCollected ? NativeTheme.accentSoft : NativeTheme.accent)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(isCollected ? NativeTheme.accent.opacity(0.6) : Color.white.opacity(0.2), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(PlainButtonStyle())
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.dangerRed)
+                    Text("受系统安全护栏保护，禁止加入待清理篮子")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(NativeTheme.dangerRed)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(NativeTheme.dangerRedBg)
+                )
+            }
+        }
+        .styleACard(padding: 10)
+    }
+
+    // MARK: - Structured Analysis Section
+    @ViewBuilder
+    private func analysisSection(_ target: AIInspectionTarget) -> some View {
+        if aiViewModel.isAnalyzing {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .scaleEffect(0.65)
+                Text("AI 正在深度分析目录作用与清理风险...")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(NativeTheme.accent)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(NativeTheme.accentSoft)
+            )
+        }
+
+        if let error = aiViewModel.analysisError {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.warnAmber)
+                    Text("AI 深度分析未能完成")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Spacer()
+                }
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundColor(NativeTheme.secondaryText)
+                HStack(spacing: 8) {
+                    Button("重试") {
+                        aiViewModel.reanalyzeCurrentTarget()
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+
+                    Button("检查 AI 配置") {
+                        aiViewModel.onOpenAISettings?()
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(NativeTheme.warnAmberBg)
+            )
+        }
+
+        if let analysis = aiViewModel.activeAnalysis {
+            structuredAnalysisCard(analysis)
+        } else if !aiViewModel.isAnalyzing {
+            unmatchedLocalNoticeCard
+        }
+
+        if !aiViewModel.isAIConfigured {
+            configureAIBannerCard
+        }
+    }
+
+    private func structuredAnalysisCard(_ analysis: AIFileAnalysis) -> some View {
+        let badgeColor = recommendationColor(analysis.recommendation)
+        let badgeBg = recommendationBg(analysis.recommendation)
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: recommendationIcon(analysis.recommendation))
+                        .font(.system(size: 10.5, weight: .semibold))
+                    Text(analysis.recommendation.displayName)
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundColor(badgeColor)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(badgeBg)
+                )
+
+                Text(analysis.source.displayName)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(NativeTheme.secondaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            .fill(NativeTheme.glassSubSurface)
+                    )
+
+                Spacer()
+
+                Button(action: {
+                    let copyText = """
+                    【\(analysis.recommendation.displayName)】\(analysis.summary)
+                    作用：\(analysis.purpose)
+                    归属：\(analysis.belongsTo)
+                    删除影响：\(analysis.deletionImpact)
+                    """
+                    aiViewModel.copyToPasteboard(copyText)
+                    copiedFeedback = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                        copiedFeedback = false
+                    }
+                }) {
+                    Image(systemName: copiedFeedback ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11))
+                        .foregroundColor(copiedFeedback ? NativeTheme.safeGreen : NativeTheme.tertiaryText)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("复制解读摘要")
+            }
+
+            Text(analysis.summary)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(NativeTheme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+
+            GlassDivider()
+
+            analysisField(title: "作用说明", icon: "info.circle", content: analysis.purpose)
+            analysisField(title: "归属来源", icon: "app.badge", content: analysis.belongsTo)
+            analysisField(title: "删除后的影响", icon: "exclamationmark.bubble", content: analysis.deletionImpact)
+
+            if !analysis.precautions.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("注意事项", systemImage: "shield.lefthalf.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(NativeTheme.secondaryText)
+                    ForEach(analysis.precautions, id: \.self) { note in
+                        HStack(alignment: .top, spacing: 5) {
+                            Text("•")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundColor(badgeColor)
+                            Text(note)
+                                .font(.system(size: 11.5))
+                                .foregroundColor(NativeTheme.primaryText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            if let alt = analysis.suggestedAlternative, !alt.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("更安全的替代方案", systemImage: "lightbulb")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(NativeTheme.accent)
+                    Text(alt)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(NativeTheme.accentSoft.opacity(0.7))
+                )
+            }
+        }
+        .styleACard(padding: 11)
+    }
+
+    private func analysisField(title: String, icon: String, content: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(title, systemImage: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(NativeTheme.secondaryText)
+            Text(content)
+                .font(.system(size: 11.5))
+                .foregroundColor(NativeTheme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var unmatchedLocalNoticeCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "questionmark.folder")
+                    .foregroundColor(NativeTheme.secondaryText)
+                Text("本地知识库未收录此特定路径")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+            }
+            Text("该路径属于自定义目录或特定应用子路径，配置 AI 模型后可结合子项结构为你深度解读其用途并给出清理建议。")
+                .font(.system(size: 11.5))
+                .foregroundColor(NativeTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .styleACard(padding: 11)
+    }
+
+    private var configureAIBannerCard: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                    .foregroundColor(NativeTheme.accent)
+                Text("开启 AI 深度解读与多轮追问")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+            }
+            Text("支持 OpenAI、DeepSeek、通义千问、硅基流动或完全离线的本地 Ollama。API Key 仅保存在本机 macOS 钥匙串。")
+                .font(.system(size: 11))
+                .foregroundColor(NativeTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("前往偏好设置配置 AI") {
+                aiViewModel.onOpenAISettings?()
+            }
+            .buttonStyle(PrimaryAccentButtonStyle())
+        }
+        .styleACard(padding: 11)
+    }
+
+    // MARK: - Privacy Transparency Disclosure
+    private func privacyContextDisclosure(_ context: FileContextSnapshot) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button(action: { showSanitizedPayload.toggle() }) {
+                HStack(spacing: 6) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundColor(NativeTheme.safeGreen)
+                    Text("隐私保护：仅发送脱敏路径与元数据（查看详情）")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                    Spacer()
+                    Image(systemName: showSanitizedPayload ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                }
+            }
+            .buttonStyle(PlainButtonStyle())
+
+            if showSanitizedPayload {
+                Text(context.formattedPromptPayload())
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundColor(NativeTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(NativeTheme.glassSubSurface)
+                    )
+            }
+        }
+        .styleACard(padding: 9, cornerRadius: 9)
+    }
+
+    // MARK: - Follow-up Conversation
+    private func conversationSection(_ target: AIInspectionTarget) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("继续追问")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+                Spacer()
+                if !aiViewModel.messages.isEmpty {
+                    Button("清空对话") {
+                        aiViewModel.clearConversation()
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .font(.system(size: 10.5))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                }
+            }
+
+            if aiViewModel.messages.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(aiViewModel.quickPrompts, id: \.self) { prompt in
+                        Button(action: { aiViewModel.sendFollowUp(prompt) }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "text.bubble")
+                                    .font(.system(size: 10.5))
+                                    .foregroundColor(NativeTheme.accent)
+                                Text(prompt)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(NativeTheme.primaryText)
+                                    .lineLimit(1)
+                                Spacer()
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 9.5))
+                                    .foregroundColor(NativeTheme.tertiaryText)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(NativeTheme.glassSubSurface)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(NativeTheme.glassBorder, lineWidth: 0.8)
+                            )
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .disabled(!aiViewModel.isAIConfigured || aiViewModel.isStreamingReply)
+                        .opacity(aiViewModel.isAIConfigured ? 1.0 : 0.55)
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(aiViewModel.messages) { msg in
+                        chatBubble(msg)
+                    }
+                }
+            }
+
+            if let chatErr = aiViewModel.chatError {
+                Text(chatErr)
+                    .font(.system(size: 11))
+                    .foregroundColor(NativeTheme.dangerRed)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(NativeTheme.dangerRedBg)
+                    )
+            }
+        }
+    }
+
+    private func chatBubble(_ msg: AIChatMessage) -> some View {
+        let isUser = (msg.role == .user)
+        return HStack {
+            if isUser { Spacer(minLength: 28) }
+            VStack(alignment: .leading, spacing: 4) {
+                if msg.content.isEmpty && msg.isStreaming {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .scaleEffect(0.55)
+                        Text("思考中...")
+                            .font(.system(size: 11))
+                            .foregroundColor(NativeTheme.secondaryText)
+                    }
+                } else {
+                    Text(msg.content)
+                        .font(.system(size: 11.5))
+                        .foregroundColor(isUser ? .white : NativeTheme.primaryText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !isUser && !msg.isStreaming && !msg.content.isEmpty {
+                    HStack {
+                        Spacer()
+                        Button(action: { aiViewModel.copyToPasteboard(msg.content) }) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.system(size: 10))
+                                .foregroundColor(NativeTheme.tertiaryText)
+                        }
+                        .buttonStyle(PlainButtonStyle())
+                        .help("复制此回答")
+                    }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isUser ? NativeTheme.accent : NativeTheme.glassSubSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(isUser ? Color.clear : NativeTheme.glassBorder, lineWidth: 0.8)
+            )
+            if !isUser { Spacer(minLength: 16) }
+        }
+    }
+
+    // MARK: - Follow-up Input Composer
+    private var followUpComposer: some View {
+        HStack(spacing: 7) {
+            TextField(
+                aiViewModel.isAIConfigured ? "输入关于此文件/目录的追问..." : "配置 AI 后可在此追问...",
+                text: $aiViewModel.draftQuestion,
+                onCommit: {
+                    aiViewModel.sendFollowUp()
+                }
+            )
+            .textFieldStyle(PlainTextFieldStyle())
+            .font(.system(size: 12))
+            .disabled(!aiViewModel.isAIConfigured || aiViewModel.isStreamingReply)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(NativeTheme.glassSubSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(NativeTheme.glassBorder, lineWidth: 1)
+            )
+
+            if aiViewModel.isStreamingReply {
+                Button(action: { aiViewModel.stopStreaming() }) {
+                    Image(systemName: "stop.circle.fill")
+                        .font(.system(size: 18))
+                        .foregroundColor(NativeTheme.dangerRed)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("停止生成")
+            } else {
+                let canSend = aiViewModel.isAIConfigured
+                    && !aiViewModel.draftQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                Button(action: { aiViewModel.sendFollowUp() }) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 19))
+                        .foregroundColor(canSend ? NativeTheme.accent : NativeTheme.tertiaryText)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .disabled(!canSend)
+                .help("发送追问")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
+    }
+
+    // MARK: - Empty State
+    private var emptyInspectorState: some View {
+        VStack(spacing: 12) {
+            Spacer()
+            Image(systemName: "sparkles")
+                .font(.system(size: 32, weight: .light))
+                .foregroundColor(NativeTheme.accent)
+            Text("选择一个文件或文件夹开始解读")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundColor(NativeTheme.primaryText)
+            Text("在空间分析、智能清理、大文件、重复文件或应用残留中点击任意项旁的 ✨ 图标（或右键菜单），即可查看目录作用、删除风险与多轮问答。")
+                .font(.system(size: 11.5))
+                .foregroundColor(NativeTheme.secondaryText)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18)
+
+            if !aiViewModel.isAIConfigured {
+                Button("配置 AI 模型") {
+                    aiViewModel.onOpenAISettings?()
+                }
+                .buttonStyle(PrimaryAccentButtonStyle())
+                .padding(.top, 4)
+            }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    // MARK: - Recommendation Visual Mapping
+    private func recommendationColor(_ rec: AIAdviceRecommendation) -> Color {
+        switch rec {
+        case .safeToDelete: return NativeTheme.safeGreen
+        case .cautionReview: return NativeTheme.warnAmber
+        case .keepRecommended: return NativeTheme.accent
+        case .protectedDoNotDelete: return NativeTheme.dangerRed
+        }
+    }
+
+    private func recommendationBg(_ rec: AIAdviceRecommendation) -> Color {
+        switch rec {
+        case .safeToDelete: return NativeTheme.safeGreenBg
+        case .cautionReview: return NativeTheme.warnAmberBg
+        case .keepRecommended: return NativeTheme.accentSoft
+        case .protectedDoNotDelete: return NativeTheme.dangerRedBg
+        }
+    }
+
+    private func recommendationIcon(_ rec: AIAdviceRecommendation) -> String {
+        switch rec {
+        case .safeToDelete: return "checkmark.shield.fill"
+        case .cautionReview: return "exclamationmark.triangle.fill"
+        case .keepRecommended: return "bookmark.fill"
+        case .protectedDoNotDelete: return "lock.shield.fill"
+        }
+    }
+}

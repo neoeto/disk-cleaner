@@ -77,7 +77,8 @@ struct SpaceAnalyzerView: View {
                     onDrillUp: { viewModel.drillUp() },
                     onShowInFinder: { id in viewModel.showInFinder(nodeID: id) },
                     onQuickLook: { id in viewModel.quickLook(nodeID: id) },
-                    onAddToCollector: { id in viewModel.toggleCollector(nodeID: id) }
+                    onAddToCollector: { id in viewModel.toggleCollector(nodeID: id) },
+                    onInspectWithAI: { id in viewModel.inspectWithAI(nodeID: id, source: .spaceAnalyzer) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -96,20 +97,36 @@ struct SpaceAnalyzerView: View {
             }
             .styleACard(padding: 11)
             .padding(10)
-            .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 260, maxWidth: .infinity, maxHeight: .infinity)
 
             // Right Virtualized File OutlineView
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
+                HStack(spacing: 8) {
                     let focusedName = snapshot.node(for: viewModel.focusedNodeID)?.name ?? "目录"
                     let childCount = snapshot.node(for: viewModel.focusedNodeID)?.childCount ?? 0
                     Text("\(focusedName) · 子项明细 (\(childCount))")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(NativeTheme.primaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                     Spacer()
-                    Text("双击下钻 · 空格快速预览")
-                        .font(.system(size: 11))
-                        .foregroundColor(NativeTheme.tertiaryText)
+                    Button(action: { viewModel.inspectFocusedDirectoryWithAI() }) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("AI 解读当前目录")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundColor(NativeTheme.accent)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(NativeTheme.accentSoft)
+                        )
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .help("用 AI 解读当前所在文件夹的作用与删除建议")
                 }
                 .padding(.horizontal, 4)
 
@@ -124,13 +141,14 @@ struct SpaceAnalyzerView: View {
                     onDrillDown: { id in viewModel.drillDown(to: id) },
                     onToggleCollect: { id in viewModel.toggleCollector(nodeID: id) },
                     onShowInFinder: { id in viewModel.showInFinder(nodeID: id) },
-                    onQuickLook: { id in viewModel.quickLook(nodeID: id) }
+                    onQuickLook: { id in viewModel.quickLook(nodeID: id) },
+                    onInspectWithAI: { id in viewModel.inspectWithAI(nodeID: id, source: .spaceAnalyzer) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .styleACard(padding: 10)
             .padding([.top, .bottom, .trailing], 10)
-            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -265,7 +283,7 @@ private struct SpaceAnalyzerControlBar: View, Equatable {
             }
             .labelsHidden()
             .pickerStyle(SegmentedPickerStyle())
-            .frame(width: 146)
+            .frame(width: 136)
 
             Picker("", selection: Binding(get: { vizMode }, set: onSelectVizMode)) {
                 ForEach(VisualizationMode.allCases, id: \.self) { mode in
@@ -274,7 +292,7 @@ private struct SpaceAnalyzerControlBar: View, Equatable {
             }
             .labelsHidden()
             .pickerStyle(SegmentedPickerStyle())
-            .frame(width: 152)
+            .frame(width: 142)
 
             Button("选择目录...", action: onChooseFolder)
                 .buttonStyle(SecondaryButtonStyle())
@@ -308,6 +326,7 @@ private struct SpaceChartHoverHost: View {
     let onShowInFinder: (NodeID) -> Void
     let onQuickLook: (NodeID) -> Void
     let onAddToCollector: (NodeID) -> Void
+    let onInspectWithAI: (NodeID) -> Void
 
     var body: some View {
         SpaceChartRepresentable(
@@ -322,7 +341,8 @@ private struct SpaceChartHoverHost: View {
             onDrillUp: onDrillUp,
             onShowInFinder: onShowInFinder,
             onQuickLook: onQuickLook,
-            onAddToCollector: onAddToCollector
+            onAddToCollector: onAddToCollector,
+            onInspectWithAI: onInspectWithAI
         )
     }
 }
@@ -337,6 +357,7 @@ private struct FileOutlineHoverHost: View {
     let onToggleCollect: (NodeID) -> Void
     let onShowInFinder: (NodeID) -> Void
     let onQuickLook: (NodeID) -> Void
+    let onInspectWithAI: (NodeID) -> Void
 
     var body: some View {
         FileOutlineView(
@@ -349,7 +370,8 @@ private struct FileOutlineHoverHost: View {
             onDrillDown: onDrillDown,
             onToggleCollect: onToggleCollect,
             onShowInFinder: onShowInFinder,
-            onQuickLook: onQuickLook
+            onQuickLook: onQuickLook,
+            onInspectWithAI: onInspectWithAI
         )
     }
 }

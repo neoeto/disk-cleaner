@@ -14,16 +14,50 @@ struct MainWindowView: View {
                 HStack(spacing: 0) {
                     sidebar
                     GlassDivider(vertical: true)
-                    VStack(spacing: 0) {
-                        if let update = viewModel.availableUpdate {
-                            updateAvailableBanner(update)
+
+                    GeometryReader { geo in
+                        let shouldDockAI = geo.size.width >= 1000
+                        let panelWidth = min(336, max(280, geo.size.width - 28))
+
+                        ZStack(alignment: .trailing) {
+                            HStack(spacing: 0) {
+                                VStack(spacing: 0) {
+                                    if let update = viewModel.availableUpdate {
+                                        updateAvailableBanner(update)
+                                    }
+                                    if let banner = viewModel.lastCleanBanner {
+                                        bannerToast(banner)
+                                    }
+                                    activeContent
+                                }
+                                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+
+                                if shouldDockAI {
+                                    AIInspectorHostView(
+                                        viewModel: viewModel,
+                                        aiViewModel: viewModel.aiAdvisor,
+                                        panelWidth: panelWidth,
+                                        isOverlay: false
+                                    )
+                                }
+                            }
+                            .frame(width: geo.size.width, height: geo.size.height)
+
+                            if !shouldDockAI {
+                                AIInspectorHostView(
+                                    viewModel: viewModel,
+                                    aiViewModel: viewModel.aiAdvisor,
+                                    panelWidth: panelWidth,
+                                    isOverlay: true
+                                )
+                                .frame(height: geo.size.height)
+                            }
                         }
-                        if let banner = viewModel.lastCleanBanner {
-                            bannerToast(banner)
-                        }
-                        activeContent
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 }
 
                 CollectorBarView(viewModel: viewModel)
@@ -51,6 +85,15 @@ struct MainWindowView: View {
             // Top bar aligned with macOS traffic lights
             HStack(spacing: 6) {
                 Spacer()
+
+                Button(action: { viewModel.aiAdvisor.togglePanel() }) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13))
+                        .foregroundColor(NativeTheme.accent)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("展开/收起 AI 文件顾问")
 
                 Button(action: { viewModel.showSettingsSheet = true }) {
                     Image(systemName: "gearshape")

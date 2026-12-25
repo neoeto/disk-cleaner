@@ -161,6 +161,14 @@ struct DuplicatesView: View {
 
             Spacer()
 
+            Button(action: { viewModel.inspectWithAI(duplicate: entry) }) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12))
+                    .foregroundColor(NativeTheme.accent)
+            }
+            .buttonStyle(PlainButtonStyle())
+            .help("AI 解读此路径与删除建议")
+
             Button(action: { QuickLookController.shared.preview(url: entry.url) }) {
                 Image(systemName: "eye")
                     .font(.system(size: 12))

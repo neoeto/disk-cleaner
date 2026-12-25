@@ -49,12 +49,13 @@ final class KeyableOutlineView: NSOutlineView {
         guard containerWidth > 120,
               let checkCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("check")),
               let nameCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("name")),
+              let aiCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("ai")),
               let sizeCol = tableColumn(withIdentifier: NSUserInterfaceItemIdentifier("size")) else {
             return
         }
         let targetNameWidth = max(
             nameCol.minWidth,
-            floor(containerWidth - checkCol.width - sizeCol.width - intercellSpacing.width * 3 - 8)
+            floor(containerWidth - checkCol.width - aiCol.width - sizeCol.width - intercellSpacing.width * 4 - 8)
         )
         if abs(nameCol.width - targetNameWidth) > 1.0 {
             nameCol.width = targetNameWidth
@@ -74,6 +75,7 @@ struct FileOutlineView: NSViewRepresentable {
     let onToggleCollect: (NodeID) -> Void
     let onShowInFinder: (NodeID) -> Void
     let onQuickLook: (NodeID) -> Void
+    let onInspectWithAI: (NodeID) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -116,6 +118,13 @@ struct FileOutlineView: NSViewRepresentable {
         sizeCol.maxWidth = 78
         sizeCol.resizingMask = []
         outline.addTableColumn(sizeCol)
+
+        let aiCol = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ai"))
+        aiCol.width = 24
+        aiCol.minWidth = 24
+        aiCol.maxWidth = 24
+        aiCol.resizingMask = []
+        outline.addTableColumn(aiCol)
 
         outline.outlineTableColumn = nameCol
         outline.delegate = context.coordinator
@@ -308,6 +317,25 @@ struct FileOutlineView: NSViewRepresentable {
                 return cell
             }
 
+            if colID == "ai" {
+                let id = NSUserInterfaceItemIdentifier("AIInspectCell")
+                let btn = (outlineView.makeView(withIdentifier: id, owner: self) as? NSButton) ?? {
+                    let b = NSButton(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+                    b.identifier = id
+                    b.isBordered = false
+                    b.bezelStyle = .inline
+                    b.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: "AI 解读")
+                    b.contentTintColor = NativeTheme.accentNS
+                    b.imagePosition = .imageOnly
+                    return b
+                }()
+                btn.target = self
+                btn.action = #selector(handleAIInspectTapped(_:))
+                btn.tag = Int(nodeID)
+                btn.toolTip = "AI 解读此文件/文件夹的作用与删除建议"
+                return btn
+            }
+
             return nil
         }
 
@@ -321,6 +349,10 @@ struct FileOutlineView: NSViewRepresentable {
 
         @objc private func handleCheckTapped(_ sender: NSButton) {
             parent.onToggleCollect(NodeID(sender.tag))
+        }
+
+        @objc private func handleAIInspectTapped(_ sender: NSButton) {
+            parent.onInspectWithAI(NodeID(sender.tag))
         }
 
         // MARK: - Context Menu
@@ -349,6 +381,11 @@ struct FileOutlineView: NSViewRepresentable {
             ql.target = self
             menu.addItem(ql)
 
+            let aiItem = NSMenuItem(title: "✨ AI 解读作用与删除建议", action: #selector(menuInspectWithAI(_:)), keyEquivalent: "")
+            aiItem.representedObject = nodeID
+            aiItem.target = self
+            menu.addItem(aiItem)
+
             if let url = snapshot?.url(for: nodeID), safetyGuard.classify(url: url) != .protected {
                 menu.addItem(.separator())
                 let collect = NSMenuItem(title: "加入/移出待清理篮子", action: #selector(menuToggleCollect(_:)), keyEquivalent: "")
@@ -372,6 +409,10 @@ struct FileOutlineView: NSViewRepresentable {
 
         @objc private func menuToggleCollect(_ sender: NSMenuItem) {
             if let id = sender.representedObject as? NodeID { parent.onToggleCollect(id) }
+        }
+
+        @objc private func menuInspectWithAI(_ sender: NSMenuItem) {
+            if let id = sender.representedObject as? NodeID { parent.onInspectWithAI(id) }
         }
     }
 }

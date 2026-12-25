@@ -27,6 +27,7 @@ struct SpaceChartRepresentable: NSViewRepresentable {
     let onShowInFinder: (NodeID) -> Void
     let onQuickLook: (NodeID) -> Void
     let onAddToCollector: (NodeID) -> Void
+    let onInspectWithAI: (NodeID) -> Void
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
@@ -62,12 +63,14 @@ struct SpaceChartRepresentable: NSViewRepresentable {
         sunburst.onShowInFinder = onShowInFinder
         sunburst.onQuickLook = onQuickLook
         sunburst.onAddToCollector = onAddToCollector
+        sunburst.onInspectWithAI = onInspectWithAI
 
         treemap.onHover = onHover
         treemap.onDrillDown = onDrillDown
         treemap.onShowInFinder = onShowInFinder
         treemap.onQuickLook = onQuickLook
         treemap.onAddToCollector = onAddToCollector
+        treemap.onInspectWithAI = onInspectWithAI
 
         if sunburst.snapshot !== snapshot || sunburst.focusedNodeID != focusedNodeID || sunburst.sizeMetric != sizeMetric {
             sunburst.snapshot = snapshot

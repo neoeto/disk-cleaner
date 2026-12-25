@@ -1,7 +1,14 @@
+import CleanerKit
 import SwiftUI
 
 struct SettingsSheetView: View {
     @ObservedObject var viewModel: AppViewModel
+    @ObservedObject var aiViewModel: AIAdvisorViewModel
+
+    init(viewModel: AppViewModel) {
+        self.viewModel = viewModel
+        self.aiViewModel = viewModel.aiAdvisor
+    }
 
     private static let dateFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -29,6 +36,9 @@ struct SettingsSheetView: View {
 
             ScrollView(.vertical, showsIndicators: true) {
                 VStack(alignment: .leading, spacing: 10) {
+                    // AI File Advisor Configuration Card
+                    aiAdvisorSettingsCard
+
                     // Frosted Glass & Appearance Card
                     appearanceGlassCard
 
@@ -129,7 +139,7 @@ struct SettingsSheetView: View {
                 }
                 .padding(.vertical, 1)
             }
-            .frame(height: 500)
+            .frame(height: 520)
 
             HStack {
                 Text("DiskLens v\(viewModel.currentAppVersion) · 向下兼容 macOS 11.0+")
@@ -145,9 +155,148 @@ struct SettingsSheetView: View {
             }
         }
         .padding(16)
-        .frame(width: 480)
+        .frame(width: 500)
         .background(GlassSurfaceBackground(role: .modalSheet))
         .background(GlassSheetWindowConfigurator())
+    }
+
+    private var aiAdvisorSettingsCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(NativeTheme.accent)
+                    Text("AI 文件顾问（OpenAI 兼容协议）")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                }
+                Spacer()
+                Text(aiViewModel.isAIConfigured ? "已就绪" : "未配置")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(aiViewModel.isAIConfigured ? NativeTheme.safeGreen : NativeTheme.tertiaryText)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(aiViewModel.isAIConfigured ? NativeTheme.safeGreenBg : NativeTheme.glassSubSurface)
+                    )
+            }
+
+            // Provider preset selector
+            HStack(spacing: 5) {
+                ForEach(AIProviderPreset.allCases) { preset in
+                    let selected = aiViewModel.providerPreset == preset
+                    Button(preset.displayName) {
+                        aiViewModel.providerPreset = preset
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .foregroundColor(selected ? .white : NativeTheme.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(selected ? NativeTheme.accent : NativeTheme.glassSubSurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(selected ? Color.clear : NativeTheme.glassBorder, lineWidth: 1)
+                    )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Text("Base URL")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .frame(width: 62, alignment: .leading)
+                    TextField("例如 https://api.deepseek.com/v1", text: $aiViewModel.baseURL)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .font(.system(size: 11.5))
+                }
+
+                HStack(spacing: 8) {
+                    Text("模型名称")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .frame(width: 62, alignment: .leading)
+                    TextField("例如 deepseek-chat / gpt-4o-mini", text: $aiViewModel.model)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .font(.system(size: 11.5))
+                }
+
+                HStack(spacing: 8) {
+                    Text("API Key")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .frame(width: 62, alignment: .leading)
+                    SecureField(
+                        aiViewModel.providerPreset.requiresAPIKey
+                            ? "输入 API Key（将加密存入 macOS 钥匙串）"
+                            : "本地或免密接口可留空",
+                        text: $aiViewModel.apiKeyInput,
+                        onCommit: { aiViewModel.saveAPIKeyToKeychain() }
+                    )
+                    .textFieldStyle(RoundedBorderTextFieldStyle())
+                    .font(.system(size: 11.5))
+
+                    Button("保存") {
+                        aiViewModel.saveAPIKeyToKeychain()
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+
+                    if aiViewModel.hasSavedAPIKey {
+                        Button("清除") {
+                            aiViewModel.clearAPIKeyFromKeychain()
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                    }
+                }
+            }
+
+            if let saveMsg = aiViewModel.keySaveFeedback {
+                Text(saveMsg)
+                    .font(.system(size: 10.5))
+                    .foregroundColor(NativeTheme.safeGreen)
+            }
+
+            HStack(spacing: 8) {
+                if aiViewModel.providerPreset != .custom {
+                    Button("恢复默认地址") {
+                        aiViewModel.resetCurrentPresetDefaults()
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                }
+
+                Spacer()
+
+                if aiViewModel.isTestingConnection {
+                    ProgressView()
+                        .scaleEffect(0.65)
+                }
+
+                Button("测试连接") {
+                    aiViewModel.testConnection()
+                }
+                .buttonStyle(PrimaryAccentButtonStyle())
+                .disabled(aiViewModel.isTestingConnection)
+            }
+
+            if let testMsg = aiViewModel.connectionTestMessage {
+                Text(testMsg)
+                    .font(.system(size: 11))
+                    .foregroundColor(aiViewModel.connectionTestSucceeded ? NativeTheme.safeGreen : NativeTheme.dangerRed)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("隐私说明：仅发送脱敏后的路径（用户名替换为 ~）与目录结构元数据，绝不读取或上传任何文件内容；未配置 AI 时仍可使用内置 macOS 目录本地知识库。")
+                .font(.system(size: 10.5))
+                .foregroundColor(NativeTheme.tertiaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .styleACard(padding: 11)
     }
 
     private var appearanceGlassCard: some View {

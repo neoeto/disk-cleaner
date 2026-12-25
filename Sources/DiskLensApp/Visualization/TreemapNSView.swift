@@ -33,6 +33,7 @@ final class TreemapNSView: NSView {
     var onShowInFinder: ((NodeID) -> Void)?
     var onQuickLook: ((NodeID) -> Void)?
     var onAddToCollector: ((NodeID) -> Void)?
+    var onInspectWithAI: ((NodeID) -> Void)?
 
     private var tiles: [Tile] = []
     private var trackingArea: NSTrackingArea?
@@ -329,6 +330,11 @@ final class TreemapNSView: NSView {
         ql.target = self
         menu.addItem(ql)
 
+        let aiItem = NSMenuItem(title: "✨ AI 解读作用与删除建议", action: #selector(handleMenuInspectWithAI(_:)), keyEquivalent: "")
+        aiItem.representedObject = nodeID
+        aiItem.target = self
+        menu.addItem(aiItem)
+
         menu.addItem(.separator())
         let collect = NSMenuItem(title: "加入待清理篮子", action: #selector(handleMenuCollect(_:)), keyEquivalent: "")
         collect.representedObject = nodeID
@@ -351,5 +357,9 @@ final class TreemapNSView: NSView {
 
     @objc private func handleMenuCollect(_ sender: NSMenuItem) {
         if let id = sender.representedObject as? NodeID { onAddToCollector?(id) }
+    }
+
+    @objc private func handleMenuInspectWithAI(_ sender: NSMenuItem) {
+        if let id = sender.representedObject as? NodeID { onInspectWithAI?(id) }
     }
 }

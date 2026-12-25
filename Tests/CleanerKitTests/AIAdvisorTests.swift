@@ -1,0 +1,334 @@
+import CleanerKit
+import DiskCore
+import Foundation
+import XCTest
+
+private final class AIMockURLProtocol: URLProtocol {
+    static var requestHandler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.requestHandler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            if !data.isEmpty {
+                // Deliver in small chunks to exercise incremental SSE buffering as well
+                let chunkSize = max(1, min(64, data.count))
+                var offset = 0
+                while offset < data.count {
+                    let end = min(offset + chunkSize, data.count)
+                    client?.urlProtocol(self, didLoad: data.subdata(in: offset..<end))
+                    offset = end
+                }
+            }
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
+}
+
+final class AIAdvisorTests: XCTestCase {
+    private func makeMockSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [AIMockURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    // MARK: - 1. Path Privacy Sanitizer
+    func testPathPrivacySanitizerMasksHomeAndOtherUsers() {
+        let fakeHome = URL(fileURLWithPath: "/Users/alice")
+        let sanitizer = PathPrivacySanitizer(homeDirectoryURL: fakeHome)
+
+        XCTAssertEqual(sanitizer.sanitize(path: "/Users/alice"), "~")
+        XCTAssertEqual(
+            sanitizer.sanitize(path: "/Users/alice/Library/Caches/com.example.app"),
+            "~/Library/Caches/com.example.app"
+        )
+        XCTAssertEqual(
+            sanitizer.sanitize(path: "/Users/bob/Documents/secret.pdf"),
+            "/Users/<user>/Documents/secret.pdf"
+        )
+        XCTAssertEqual(
+            sanitizer.sanitize(path: "/Users/Shared/Relocated Items"),
+            "/Users/Shared/Relocated Items"
+        )
+        XCTAssertEqual(
+            sanitizer.sanitize(path: "/System/Library/CoreServices"),
+            "/System/Library/CoreServices"
+        )
+        XCTAssertEqual(
+            sanitizer.sanitizeText("Located at /Users/alice/Downloads/app.dmg"),
+            "Located at ~/Downloads/app.dmg"
+        )
+    }
+
+    // MARK: - 2. Local Knowledge Base
+    func testLocalKnowledgeBaseRecognizesCommonMacOSDirectories() {
+        let kb = LocalDirectoryKnowledgeBase()
+
+        let derivedData = FileContextSnapshot(
+            sanitizedPath: "~/Library/Developer/Xcode/DerivedData/MyApp-abc",
+            name: "MyApp-abc",
+            isDirectory: true,
+            sizeBytes: 3_500_000_000,
+            safetyRisk: .safe,
+            source: .spaceAnalyzer
+        )
+        let ddResult = kb.lookup(context: derivedData)
+        XCTAssertNotNil(ddResult)
+        XCTAssertEqual(ddResult?.recommendation, .safeToDelete)
+        XCTAssertEqual(ddResult?.source, .localKnowledgeBase)
+        XCTAssertTrue(ddResult?.belongsTo.contains("Xcode") == true)
+
+        let nodeModules = FileContextSnapshot(
+            sanitizedPath: "~/Projects/demo/node_modules",
+            name: "node_modules",
+            isDirectory: true,
+            sizeBytes: 800_000_000,
+            safetyRisk: .review,
+            source: .spaceAnalyzer
+        )
+        let nmResult = kb.lookup(context: nodeModules)
+        XCTAssertEqual(nmResult?.recommendation, .safeToDelete)
+
+        let gitDir = FileContextSnapshot(
+            sanitizedPath: "~/Projects/demo/.git",
+            name: ".git",
+            isDirectory: true,
+            sizeBytes: 400_000_000,
+            safetyRisk: .review,
+            source: .spaceAnalyzer
+        )
+        XCTAssertEqual(kb.lookup(context: gitDir)?.recommendation, .keepRecommended)
+
+        let keychains = FileContextSnapshot(
+            sanitizedPath: "~/Library/Keychains",
+            name: "Keychains",
+            isDirectory: true,
+            sizeBytes: 12_000_000,
+            safetyRisk: .protected,
+            source: .spaceAnalyzer
+        )
+        XCTAssertEqual(kb.lookup(context: keychains)?.recommendation, .protectedDoNotDelete)
+
+        let unknownCustom = FileContextSnapshot(
+            sanitizedPath: "~/MyCustomStuff/RandomFolder",
+            name: "RandomFolder",
+            isDirectory: true,
+            sizeBytes: 50_000_000,
+            safetyRisk: .review,
+            source: .spaceAnalyzer
+        )
+        XCTAssertNil(kb.lookup(context: unknownCustom))
+    }
+
+    // MARK: - 3. Context Collector (Shallow Metadata Only, Sanitized)
+    func testFileContextCollectorCollectsShallowMetadataAndSanitizes() throws {
+        let fm = FileManager.default
+        let tempHome = fm.temporaryDirectory.appendingPathComponent("disklens-ai-test-\(UUID().uuidString)")
+        let targetDir = tempHome.appendingPathComponent("Library/Caches/com.test.demo")
+        try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempHome) }
+
+        let fileA = targetDir.appendingPathComponent("small.bin")
+        let fileB = targetDir.appendingPathComponent("large.bin")
+        try Data(repeating: 0x41, count: 128).write(to: fileA)
+        try Data(repeating: 0x42, count: 4096).write(to: fileB)
+
+        let guardSvc = PathSafetyGuard(homeDirectoryURL: tempHome)
+        let sanitizer = PathPrivacySanitizer(homeDirectoryURL: tempHome)
+        let collector = FileContextCollector(safetyGuard: guardSvc, sanitizer: sanitizer, maxTopChildren: 5)
+
+        let context = collector.collect(
+            url: targetDir,
+            knownSizeBytes: 4224,
+            source: .smartClean
+        )
+
+        XCTAssertEqual(context.sanitizedPath, "~/Library/Caches/com.test.demo")
+        XCTAssertTrue(context.isDirectory)
+        XCTAssertEqual(context.safetyRisk, .safe)
+        XCTAssertEqual(context.childCount, 2)
+        XCTAssertEqual(context.topChildren.first?.name, "large.bin")
+        XCTAssertFalse(context.formattedPromptPayload().contains(tempHome.path))
+    }
+
+    // MARK: - 4. Base URL Normalization & Structured JSON Parsing
+    func testChatCompletionsURLNormalization() throws {
+        XCTAssertEqual(
+            try OpenAICompatibleClient.chatCompletionsURL(from: "https://api.openai.com/v1").absoluteString,
+            "https://api.openai.com/v1/chat/completions"
+        )
+        XCTAssertEqual(
+            try OpenAICompatibleClient.chatCompletionsURL(from: "https://api.deepseek.com").absoluteString,
+            "https://api.deepseek.com/v1/chat/completions"
+        )
+        XCTAssertEqual(
+            try OpenAICompatibleClient.chatCompletionsURL(from: "https://dashscope.aliyuncs.com/compatible-mode/v1/").absoluteString,
+            "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions"
+        )
+        XCTAssertEqual(
+            try OpenAICompatibleClient.chatCompletionsURL(from: "http://localhost:11434/v1/chat/completions").absoluteString,
+            "http://localhost:11434/v1/chat/completions"
+        )
+        XCTAssertThrowsError(try OpenAICompatibleClient.chatCompletionsURL(from: "not-a-url"))
+    }
+
+    func testStructuredAnalysisParsingWithFencesAndThinkTags() {
+        let raw = """
+        <think>Let me analyze this folder carefully.</think>
+        ```json
+        {
+          "summary": "Chrome 浏览器缓存目录，可安全清理。",
+          "purpose": "保存网页图片与脚本缓存以加速二次访问。",
+          "belongsTo": "Google Chrome",
+          "recommendation": "safe_to_delete",
+          "deletionImpact": "清理后不会丢失书签或密码，下次打开网页会自动重建缓存。",
+          "precautions": ["建议先关闭 Chrome 浏览器"],
+          "suggestedAlternative": "可在 Chrome 设置中按时间范围清除缓存"
+        }
+        ```
+        """
+        let parsed = OpenAICompatibleClient.parseStructuredAnalysis(rawContent: raw, modelName: "deepseek-chat")
+        XCTAssertEqual(parsed.recommendation, .safeToDelete)
+        XCTAssertEqual(parsed.belongsTo, "Google Chrome")
+        XCTAssertEqual(parsed.precautions, ["建议先关闭 Chrome 浏览器"])
+        XCTAssertEqual(parsed.suggestedAlternative, "可在 Chrome 设置中按时间范围清除缓存")
+        XCTAssertEqual(parsed.source, .aiModel)
+        XCTAssertEqual(parsed.modelName, "deepseek-chat")
+    }
+
+    // MARK: - 5. End-to-End Mock Analyze, Cache, Safety Guard Override & HTTP Errors
+    func testAdvisorServiceSafetyGuardOverridesHallucinatedDeleteOnProtectedPath() async throws {
+        let keyStore = InMemoryKeyStorage(initial: [
+            AIProviderPreset.deepSeek.keychainAccount: "sk-test-123"
+        ])
+        let client = OpenAICompatibleClient(session: makeMockSession())
+        let service = AIAdvisorService(client: client, keyStorage: keyStore)
+
+        var callCount = 0
+        AIMockURLProtocol.requestHandler = { req in
+            callCount += 1
+            XCTAssertEqual(req.url?.absoluteString, "https://api.deepseek.com/v1/chat/completions")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test-123")
+
+            // Simulate LLM hallucinating "safe_to_delete" on a protected path
+            let responseJSON = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "content": "{\\"summary\\":\\"看起来可以删\\",\\"purpose\\":\\"钥匙串目录\\",\\"belongsTo\\":\\"macOS\\",\\"recommendation\\":\\"safe_to_delete\\",\\"deletionImpact\\":\\"无影响\\",\\"precautions\\":[]}"
+                  }
+                }
+              ]
+            }
+            """.data(using: .utf8)!
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, responseJSON)
+        }
+
+        let protectedContext = FileContextSnapshot(
+            sanitizedPath: "~/Library/Keychains",
+            name: "Keychains",
+            isDirectory: true,
+            sizeBytes: 5_000_000,
+            safetyRisk: .protected,
+            source: .spaceAnalyzer
+        )
+        let config = AIConfiguration(provider: .deepSeek)
+
+        let first = try await service.analyze(context: protectedContext, configuration: config)
+        // Guardrail MUST force recommendation to protectedDoNotDelete
+        XCTAssertEqual(first.recommendation, .protectedDoNotDelete)
+        XCTAssertTrue(first.precautions.first?.contains("安全护栏") == true)
+        XCTAssertEqual(callCount, 1)
+
+        // Second call hits in-memory cache
+        let second = try await service.analyze(context: protectedContext, configuration: config)
+        XCTAssertEqual(second.recommendation, .protectedDoNotDelete)
+        XCTAssertEqual(callCount, 1)
+
+        // Force refresh bypasses cache
+        _ = try await service.analyze(context: protectedContext, configuration: config, forceRefresh: true)
+        XCTAssertEqual(callCount, 2)
+    }
+
+    func testClientReturnsTypedHTTP401Error() async {
+        let client = OpenAICompatibleClient(session: makeMockSession())
+        AIMockURLProtocol.requestHandler = { req in
+            let body = #"{"error":{"message":"Incorrect API key provided"}}"#.data(using: .utf8)!
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 401, httpVersion: nil, headerFields: nil)!
+            return (resp, body)
+        }
+
+        let config = AIConfiguration(provider: .openAI)
+        do {
+            _ = try await client.testConnection(configuration: config, apiKey: "sk-bad")
+            XCTFail("Expected HTTP 401 error")
+        } catch let err as AIError {
+            XCTAssertEqual(err, .httpError(401, "Incorrect API key provided"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    // MARK: - 6. SSE Streaming Multi-turn Chat (macOS 11 Delegate Stream)
+    func testSSEStreamingFollowUpChat() async throws {
+        let client = OpenAICompatibleClient(session: makeMockSession())
+        let ssePayload = """
+        data: {"choices":[{"delta":{"content":"删除"}}]}
+
+        data: {"choices":[{"delta":{"content":"后不会"}}]}
+
+        data: {"choices":[{"delta":{"content":"丢失个人文件。"}}]}
+
+        data: [DONE]
+
+        """.data(using: .utf8)!
+
+        AIMockURLProtocol.requestHandler = { req in
+            let resp = HTTPURLResponse(
+                url: req.url!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "text/event-stream"]
+            )!
+            return (resp, ssePayload)
+        }
+
+        let context = FileContextSnapshot(
+            sanitizedPath: "~/Library/Caches/com.example.app",
+            name: "com.example.app",
+            isDirectory: true,
+            sizeBytes: 120_000_000,
+            safetyRisk: .safe,
+            source: .smartClean
+        )
+        let config = AIConfiguration(provider: .ollama) // No API key required
+
+        let stream = client.streamChat(
+            context: context,
+            analysis: nil,
+            history: [],
+            question: "删掉后会丢数据吗？",
+            configuration: config,
+            apiKey: nil
+        )
+
+        var assembled = ""
+        for try await chunk in stream {
+            assembled += chunk
+        }
+        XCTAssertEqual(assembled, "删除后不会丢失个人文件。")
+    }
+}

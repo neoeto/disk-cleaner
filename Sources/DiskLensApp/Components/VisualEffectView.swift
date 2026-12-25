@@ -51,6 +51,7 @@ enum GlassSurfaceRole {
     case footerBar
     case modalSheet
     case popover
+    case overlayDrawer
 }
 
 private struct SeededRandomGenerator {
@@ -206,7 +207,7 @@ struct GlassSurfaceBackground: View {
                 if usesRootVisualEffect {
                     VisualEffectView(
                         material: material,
-                        blendingMode: .behindWindow,
+                        blendingMode: role == .overlayDrawer ? .withinWindow : .behindWindow,
                         state: .active
                     )
                     if usesBackdropLayer && glass.hasColorBackdrop {
@@ -226,7 +227,7 @@ struct GlassSurfaceBackground: View {
     }
 
     private var usesRootVisualEffect: Bool {
-        role == .windowCanvas || role == .modalSheet || role == .popover
+        role == .windowCanvas || role == .modalSheet || role == .popover || role == .overlayDrawer
     }
 
     private var usesBackdropLayer: Bool {
@@ -241,7 +242,7 @@ struct GlassSurfaceBackground: View {
             return .sidebar
         case .headerBar, .footerBar:
             return .headerView
-        case .modalSheet, .popover:
+        case .modalSheet, .popover, .overlayDrawer:
             return .popover
         }
     }
@@ -267,6 +268,8 @@ struct GlassSurfaceBackground: View {
             return NativeTheme.glassModalTint.opacity(glass.modalTintAlpha)
         case .popover:
             return NativeTheme.glassModalTint.opacity(glass.popoverTintAlpha)
+        case .overlayDrawer:
+            return NativeTheme.glassModalTint.opacity(max(0.74, glass.popoverTintAlpha))
         }
     }
 
@@ -276,7 +279,7 @@ struct GlassSurfaceBackground: View {
             return NativeTheme.canvas
         case .sidebar:
             return NativeTheme.sidebarSolid
-        case .headerBar, .footerBar, .modalSheet, .popover:
+        case .headerBar, .footerBar, .modalSheet, .popover, .overlayDrawer:
             return NativeTheme.card
         }
     }

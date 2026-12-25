@@ -217,7 +217,8 @@ struct AppsManagerView: View {
                         associatedItemRow(
                             item: item,
                             isChecked: viewModel.isAppAssociatedItemCollected(item),
-                            onToggle: { viewModel.toggleCollectAppItem(app: app, item: item) }
+                            onToggle: { viewModel.toggleCollectAppItem(app: app, item: item) },
+                            onInspectAI: { viewModel.inspectWithAI(app: app, item: item) }
                         )
                     }
                 }
@@ -295,6 +296,14 @@ struct AppsManagerView: View {
 
                 Spacer()
 
+                Button(action: { viewModel.inspectWithAI(orphanGroup: group) }) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12))
+                        .foregroundColor(NativeTheme.accent)
+                }
+                .buttonStyle(PlainButtonStyle())
+                .help("AI 识别该残留归属软件与删除建议")
+
                 Text(ByteFormatting.format(group.totalBytes))
                     .font(NativeTheme.monospacedDigit(size: 13.5, weight: .bold))
                     .foregroundColor(NativeTheme.primaryText)
@@ -315,7 +324,8 @@ struct AppsManagerView: View {
                         associatedItemRow(
                             item: item,
                             isChecked: viewModel.collectedIDs.contains("orphan:\(item.url.path)"),
-                            onToggle: nil
+                            onToggle: nil,
+                            onInspectAI: { viewModel.inspectWithAI(orphanItem: item, group: group) }
                         )
                     }
                 }
@@ -328,7 +338,8 @@ struct AppsManagerView: View {
     private func associatedItemRow(
         item: AppAssociatedItem,
         isChecked: Bool,
-        onToggle: (() -> Void)?
+        onToggle: (() -> Void)?,
+        onInspectAI: @escaping () -> Void
     ) -> some View {
         HStack(spacing: 8) {
             if let onToggle = onToggle {
@@ -354,6 +365,14 @@ struct AppsManagerView: View {
                 .truncationMode(.middle)
 
             Spacer()
+
+            Button(action: onInspectAI) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12))
+                    .foregroundColor(NativeTheme.accent)
+            }
+            .buttonStyle(PlainButtonStyle())
+            .help("AI 解读此关联目录与删除建议")
 
             Button(action: { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }) {
                 Image(systemName: "arrow.up.right.square")

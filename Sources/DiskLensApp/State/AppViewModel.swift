@@ -135,6 +135,7 @@ final class AppViewModel: ObservableObject {
     let deletionProgressStore = DeletionProgressStore()
     let hoverStateStore = HoverStateStore()
     let updateProgressStore = UpdateProgressStore()
+    let aiAdvisor = AIAdvisorViewModel()
 
     @Published var selectedTab: SidebarTab = .overview
     @Published var volumes: [VolumeInfo] = []
@@ -288,6 +289,10 @@ final class AppViewModel: ObservableObject {
         checkPermissions()
         reloadAuditHistory()
         scheduleAutomaticUpdateCheck()
+
+        self.aiAdvisor.onOpenAISettings = { [weak self] in
+            self?.showSettingsSheet = true
+        }
     }
 
     var glassAppearance: GlassAppearance {
@@ -588,6 +593,149 @@ final class AppViewModel: ObservableObject {
         guard let snapshot = snapshot else { return }
         let url = snapshot.url(for: nodeID)
         QuickLookController.shared.preview(url: url)
+    }
+
+    // MARK: - AI File & Folder Advisor
+    func inspectWithAI(nodeID: NodeID, source: AIContextSource = .spaceAnalyzer) {
+        guard let snapshot = snapshot,
+              let target = aiAdvisor.buildTarget(
+                from: snapshot,
+                nodeID: nodeID,
+                metric: sizeMetric,
+                source: source
+              ) else { return }
+        aiAdvisor.inspect(target: target)
+    }
+
+    func inspectFocusedDirectoryWithAI() {
+        guard snapshot != nil else {
+            aiAdvisor.openPanel()
+            return
+        }
+        inspectWithAI(nodeID: focusedNodeID, source: .spaceAnalyzer)
+    }
+
+    func inspectWithAI(candidate: CleanCandidate) {
+        let target = aiAdvisor.buildTarget(
+            url: candidate.url,
+            collectorID: "junk:\(candidate.id)",
+            displayName: candidate.title,
+            subtitle: candidate.subtitle,
+            sizeBytes: candidate.sizeBytes,
+            deleteContentsOnly: candidate.deleteContentsOnly,
+            source: .smartClean,
+            extraHint: "智能清理分类：\(candidate.category.title)（共 \(candidate.itemCount) 项）"
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
+    func inspectWithAI(duplicate: DuplicateFileEntry) {
+        let target = aiAdvisor.buildTarget(
+            url: duplicate.url,
+            collectorID: "dup:\(duplicate.url.path)",
+            displayName: "\(duplicate.name)（重复副本）",
+            subtitle: duplicate.url.path,
+            sizeBytes: duplicate.sizeBytes,
+            deleteContentsOnly: false,
+            source: .duplicates,
+            extraHint: duplicate.isRecommendedToKeep ? "系统建议保留此副本" : "已通过 SHA-256 验证存在完全一致的副本"
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
+    func inspectWithAI(app: InstalledAppRecord, item: AppAssociatedItem) {
+        let target = aiAdvisor.buildTarget(
+            url: item.url,
+            collectorID: "appitem:\(item.url.path)",
+            displayName: "\(app.name) · \(item.kind.displayName)",
+            subtitle: item.url.path,
+            sizeBytes: item.sizeBytes,
+            deleteContentsOnly: false,
+            isRunningAppWarning: app.isRunning,
+            source: .installedApp,
+            inferredAppName: "\(app.name) (\(app.bundleIdentifier))",
+            extraHint: "已安装应用的关联数据（类型：\(item.kind.displayName)）"
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
+    func inspectWithAI(orphanGroup: OrphanLeftoverGroup) {
+        guard let primaryItem = orphanGroup.items.max(by: { $0.sizeBytes < $1.sizeBytes }) else { return }
+        let pathsSummary = orphanGroup.items.prefix(5).map { $0.url.lastPathComponent }.joined(separator: ", ")
+        let target = aiAdvisor.buildTarget(
+            url: primaryItem.url,
+            collectorID: "orphan:\(primaryItem.url.path)",
+            displayName: "\(orphanGroup.inferredAppName) 残留 · \(primaryItem.kind.displayName)",
+            subtitle: primaryItem.url.path,
+            sizeBytes: primaryItem.sizeBytes,
+            deleteContentsOnly: false,
+            source: .orphanLeftover,
+            inferredAppName: "\(orphanGroup.inferredAppName) (\(orphanGroup.bundleIdentifier))",
+            extraHint: "疑似已卸载应用的孤儿残留（该组共 \(orphanGroup.items.count) 项，主要包含：\(pathsSummary)）"
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
+    func inspectWithAI(orphanItem: AppAssociatedItem, group: OrphanLeftoverGroup) {
+        let target = aiAdvisor.buildTarget(
+            url: orphanItem.url,
+            collectorID: "orphan:\(orphanItem.url.path)",
+            displayName: "\(group.inferredAppName) 残留 · \(orphanItem.kind.displayName)",
+            subtitle: orphanItem.url.path,
+            sizeBytes: orphanItem.sizeBytes,
+            deleteContentsOnly: false,
+            source: .orphanLeftover,
+            inferredAppName: "\(group.inferredAppName) (\(group.bundleIdentifier))",
+            extraHint: "疑似已卸载应用的孤儿残留项（类型：\(orphanItem.kind.displayName)）"
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
+    func inspectWithAI(collectorItem: CollectorItem) {
+        if activeSheet == .cleanConfirmation {
+            activeSheet = nil
+        }
+        let target = aiAdvisor.buildTarget(
+            url: collectorItem.url,
+            collectorID: collectorItem.id,
+            displayName: collectorItem.displayName,
+            subtitle: collectorItem.subtitle,
+            sizeBytes: collectorItem.sizeBytes,
+            deleteContentsOnly: collectorItem.deleteContentsOnly,
+            isRunningAppWarning: collectorItem.isRunningAppWarning,
+            source: .collector,
+            extraHint: "用户已加入待清理篮子，正在执行删除前二次确认"
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
+    func isInspectionTargetCollected(_ target: AIInspectionTarget) -> Bool {
+        if collectedIDs.contains(target.collectorID) {
+            return true
+        }
+        let targetPath = target.url.standardizedFileURL.path
+        return collectorItems.contains { $0.url.standardizedFileURL.path == targetPath }
+    }
+
+    func toggleCollectInspectionTarget(_ target: AIInspectionTarget) {
+        guard target.canBeCollected else { return }
+        let targetPath = target.url.standardizedFileURL.path
+        if let idx = collectorItems.firstIndex(where: {
+            $0.id == target.collectorID || $0.url.standardizedFileURL.path == targetPath
+        }) {
+            collectorItems.remove(at: idx)
+        } else {
+            collectorItems.append(CollectorItem(
+                id: target.collectorID,
+                displayName: target.displayName,
+                subtitle: target.subtitle,
+                url: target.url,
+                sizeBytes: target.sizeBytes,
+                riskLevel: target.riskLevel,
+                deleteContentsOnly: target.deleteContentsOnly,
+                isRunningAppWarning: target.isRunningAppWarning
+            ))
+        }
     }
 
     // MARK: - Smart Clean

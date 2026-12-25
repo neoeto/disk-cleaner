@@ -244,6 +244,14 @@ struct CleanConfirmationSheet: View {
 
                             Spacer()
 
+                            Button(action: { viewModel.inspectWithAI(collectorItem: item) }) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11.5))
+                                    .foregroundColor(NativeTheme.accent)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .help("收起弹窗并在 AI 面板核对此项作用与风险")
+
                             Text(ByteFormatting.format(item.sizeBytes))
                                 .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
                                 .foregroundColor(NativeTheme.primaryText)

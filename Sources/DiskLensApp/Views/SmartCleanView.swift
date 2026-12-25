@@ -191,6 +191,14 @@ struct SmartCleanView: View {
 
             Spacer()
 
+            Button(action: { viewModel.inspectWithAI(candidate: item) }) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 12))
+                    .foregroundColor(NativeTheme.accent)
+            }
+            .buttonStyle(PlainButtonStyle())
+            .help("AI 解读此目录的作用与删除建议")
+
             Button(action: { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }) {
                 Image(systemName: "arrow.up.right.square")
                     .font(.system(size: 12))
