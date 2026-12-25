@@ -6,11 +6,29 @@ struct SpaceAnalyzerView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            analyzerControlBar
+            SpaceAnalyzerControlBar(
+                canDrillUp: viewModel.snapshot != nil && viewModel.focusedNodeID != 0,
+                breadcrumbs: currentBreadcrumbs(),
+                fallbackPath: viewModel.selectedScanURL.path,
+                hasSnapshot: viewModel.snapshot != nil,
+                isScanning: viewModel.isScanning,
+                sizeMetric: viewModel.sizeMetric,
+                vizMode: viewModel.vizMode,
+                onDrillUp: { viewModel.drillUp() },
+                onJumpToAncestor: { viewModel.jumpToAncestor($0) },
+                onSelectSizeMetric: { viewModel.sizeMetric = $0 },
+                onSelectVizMode: { viewModel.vizMode = $0 },
+                onChooseFolder: { viewModel.chooseCustomFolderAndScan() },
+                onStartScan: { viewModel.startScan() }
+            )
+            .equatable()
             GlassDivider()
 
             if viewModel.isScanning {
-                scanningStateView
+                SpaceAnalyzerScanningView(
+                    progressStore: viewModel.scanProgressStore,
+                    onCancel: { viewModel.cancelScan() }
+                )
             } else if let err = viewModel.scanError {
                 errorStateView(err)
             } else if let snapshot = viewModel.snapshot {
@@ -22,92 +40,15 @@ struct SpaceAnalyzerView: View {
         .background(Color.clear)
     }
 
-    private var analyzerControlBar: some View {
-        HStack(spacing: 10) {
-            // Back button + Breadcrumbs
-            Button(action: { viewModel.drillUp() }) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .semibold))
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(viewModel.snapshot == nil || viewModel.focusedNodeID == 0)
-            .opacity((viewModel.snapshot == nil || viewModel.focusedNodeID == 0) ? 0.4 : 1.0)
-
-            breadcrumbBar
-
-            Spacer()
-
-            // Size metric toggle
-            Picker("", selection: $viewModel.sizeMetric) {
-                ForEach(SizeMetric.allCases, id: \.self) { metric in
-                    Text(metric.displayName).tag(metric)
-                }
-            }
-            .pickerStyle(SegmentedPickerStyle())
-            .frame(width: 150)
-
-            // Sunburst <-> Treemap segmented switcher
-            Picker("", selection: $viewModel.vizMode) {
-                ForEach(VisualizationMode.allCases, id: \.self) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(SegmentedPickerStyle())
-            .frame(width: 156)
-
-            Button("选择目录...") {
-                viewModel.chooseCustomFolderAndScan()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-
-            Button(action: { viewModel.startScan() }) {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.clockwise")
-                    Text(viewModel.snapshot == nil ? "开始扫描" : "重扫")
-                }
-            }
-            .buttonStyle(PrimaryAccentButtonStyle())
-            .disabled(viewModel.isScanning)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(GlassSurfaceBackground(role: .headerBar))
-    }
-
-    private var breadcrumbBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                if let snapshot = viewModel.snapshot {
-                    let chain = snapshot.ancestors(of: viewModel.focusedNodeID)
-                    ForEach(Array(chain.enumerated()), id: \.offset) { index, nodeID in
-                        if index > 0 {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundColor(NativeTheme.tertiaryText)
-                        }
-                        let name = snapshot.node(for: nodeID)?.name ?? ""
-                        let isLast = (index == chain.count - 1)
-                        Button(action: { viewModel.jumpToAncestor(nodeID) }) {
-                            Text(name)
-                                .font(.system(size: 12.5, weight: isLast ? .semibold : .regular))
-                                .foregroundColor(isLast ? NativeTheme.primaryText : NativeTheme.secondaryText)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5)
-                                        .fill(isLast ? NativeTheme.accentSoft : Color.clear)
-                                )
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                    }
-                } else {
-                    Text(viewModel.selectedScanURL.path)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(NativeTheme.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-            }
+    private func currentBreadcrumbs() -> [BreadcrumbEntry] {
+        guard let snapshot = viewModel.snapshot else { return [] }
+        let chain = snapshot.ancestors(of: viewModel.focusedNodeID)
+        return chain.enumerated().map { index, nodeID in
+            BreadcrumbEntry(
+                id: nodeID,
+                name: snapshot.node(for: nodeID)?.name ?? "",
+                isLast: index == chain.count - 1
+            )
         }
     }
 
@@ -125,14 +66,13 @@ struct SpaceAnalyzerView: View {
                         .foregroundColor(NativeTheme.tertiaryText)
                 }
 
-                SpaceChartRepresentable(
+                SpaceChartHoverHost(
+                    hoverStore: viewModel.hoverStateStore,
                     mode: viewModel.vizMode,
                     snapshot: snapshot,
                     focusedNodeID: viewModel.focusedNodeID,
                     sizeMetric: viewModel.sizeMetric,
-                    hoveredNodeID: viewModel.hoveredNodeID,
                     glassAppearance: viewModel.glassAppearance,
-                    onHover: { id in viewModel.hoveredNodeID = id },
                     onDrillDown: { id in viewModel.drillDown(to: id) },
                     onDrillUp: { viewModel.drillUp() },
                     onShowInFinder: { id in viewModel.showInFinder(nodeID: id) },
@@ -175,13 +115,12 @@ struct SpaceAnalyzerView: View {
 
                 GlassDivider()
 
-                FileOutlineView(
+                FileOutlineHoverHost(
+                    hoverStore: viewModel.hoverStateStore,
                     snapshot: snapshot,
                     focusedNodeID: viewModel.focusedNodeID,
                     sizeMetric: viewModel.sizeMetric,
-                    hoveredNodeID: viewModel.hoveredNodeID,
                     collectedIDs: viewModel.collectedIDs,
-                    onHover: { id in viewModel.hoveredNodeID = id },
                     onDrillDown: { id in viewModel.drillDown(to: id) },
                     onToggleCollect: { id in viewModel.toggleCollector(nodeID: id) },
                     onShowInFinder: { id in viewModel.showInFinder(nodeID: id) },
@@ -193,40 +132,6 @@ struct SpaceAnalyzerView: View {
             .padding([.top, .bottom, .trailing], 10)
             .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private var scanningStateView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-            VStack(spacing: 12) {
-                ProgressView()
-                    .progressViewStyle(CircularProgressViewStyle())
-                Text("正在高速扫描磁盘空间...")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(NativeTheme.primaryText)
-
-                if let prog = viewModel.scanProgress {
-                    Text("已扫描 \(ByteFormatting.format(prog.scannedBytes)) · \(prog.scannedFiles) 个文件 · \(prog.scannedDirectories) 个文件夹")
-                        .font(NativeTheme.monospacedDigit(size: 12.5))
-                        .foregroundColor(NativeTheme.secondaryText)
-                    Text(prog.currentPath)
-                        .font(.system(size: 11))
-                        .foregroundColor(NativeTheme.tertiaryText)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 460)
-                }
-
-                Button("取消扫描") {
-                    viewModel.cancelScan()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .padding(.top, 4)
-            }
-            .styleACard(padding: 20)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func errorStateView(_ message: String) -> some View {
@@ -271,6 +176,215 @@ struct SpaceAnalyzerView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct BreadcrumbEntry: Equatable, Identifiable {
+    let id: NodeID
+    let name: String
+    let isLast: Bool
+}
+
+private struct SpaceAnalyzerControlBar: View, Equatable {
+    let canDrillUp: Bool
+    let breadcrumbs: [BreadcrumbEntry]
+    let fallbackPath: String
+    let hasSnapshot: Bool
+    let isScanning: Bool
+    let sizeMetric: SizeMetric
+    let vizMode: VisualizationMode
+
+    let onDrillUp: () -> Void
+    let onJumpToAncestor: (NodeID) -> Void
+    let onSelectSizeMetric: (SizeMetric) -> Void
+    let onSelectVizMode: (VisualizationMode) -> Void
+    let onChooseFolder: () -> Void
+    let onStartScan: () -> Void
+
+    static func == (lhs: SpaceAnalyzerControlBar, rhs: SpaceAnalyzerControlBar) -> Bool {
+        lhs.canDrillUp == rhs.canDrillUp
+            && lhs.breadcrumbs == rhs.breadcrumbs
+            && lhs.fallbackPath == rhs.fallbackPath
+            && lhs.hasSnapshot == rhs.hasSnapshot
+            && lhs.isScanning == rhs.isScanning
+            && lhs.sizeMetric == rhs.sizeMetric
+            && lhs.vizMode == rhs.vizMode
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(action: onDrillUp) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .buttonStyle(SecondaryButtonStyle())
+            .disabled(!canDrillUp)
+            .opacity(canDrillUp ? 1.0 : 0.4)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    if !breadcrumbs.isEmpty {
+                        ForEach(Array(breadcrumbs.enumerated()), id: \.element.id) { index, entry in
+                            if index > 0 {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundColor(NativeTheme.tertiaryText)
+                            }
+                            Button(action: { onJumpToAncestor(entry.id) }) {
+                                Text(entry.name)
+                                    .font(.system(size: 12.5, weight: entry.isLast ? .semibold : .regular))
+                                    .foregroundColor(entry.isLast ? NativeTheme.primaryText : NativeTheme.secondaryText)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5)
+                                            .fill(entry.isLast ? NativeTheme.accentSoft : Color.clear)
+                                    )
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                        }
+                    } else {
+                        Text(fallbackPath)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(NativeTheme.secondaryText)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+
+            Picker("", selection: Binding(get: { sizeMetric }, set: onSelectSizeMetric)) {
+                ForEach(SizeMetric.allCases, id: \.self) { metric in
+                    Text(metric.displayName).tag(metric)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(SegmentedPickerStyle())
+            .frame(width: 146)
+
+            Picker("", selection: Binding(get: { vizMode }, set: onSelectVizMode)) {
+                ForEach(VisualizationMode.allCases, id: \.self) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(SegmentedPickerStyle())
+            .frame(width: 152)
+
+            Button("选择目录...", action: onChooseFolder)
+                .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+
+            Button(action: onStartScan) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.clockwise")
+                    Text(hasSnapshot ? "重扫" : "开始扫描")
+                }
+            }
+            .buttonStyle(PrimaryAccentButtonStyle())
+            .fixedSize()
+            .disabled(isScanning)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
+    }
+}
+
+private struct SpaceChartHoverHost: View {
+    @ObservedObject var hoverStore: HoverStateStore
+    let mode: VisualizationMode
+    let snapshot: FileTreeSnapshot
+    let focusedNodeID: NodeID
+    let sizeMetric: SizeMetric
+    let glassAppearance: GlassAppearance
+    let onDrillDown: (NodeID) -> Void
+    let onDrillUp: () -> Void
+    let onShowInFinder: (NodeID) -> Void
+    let onQuickLook: (NodeID) -> Void
+    let onAddToCollector: (NodeID) -> Void
+
+    var body: some View {
+        SpaceChartRepresentable(
+            mode: mode,
+            snapshot: snapshot,
+            focusedNodeID: focusedNodeID,
+            sizeMetric: sizeMetric,
+            hoveredNodeID: hoverStore.hoveredNodeID,
+            glassAppearance: glassAppearance,
+            onHover: { id in hoverStore.hoveredNodeID = id },
+            onDrillDown: onDrillDown,
+            onDrillUp: onDrillUp,
+            onShowInFinder: onShowInFinder,
+            onQuickLook: onQuickLook,
+            onAddToCollector: onAddToCollector
+        )
+    }
+}
+
+private struct FileOutlineHoverHost: View {
+    @ObservedObject var hoverStore: HoverStateStore
+    let snapshot: FileTreeSnapshot
+    let focusedNodeID: NodeID
+    let sizeMetric: SizeMetric
+    let collectedIDs: Set<String>
+    let onDrillDown: (NodeID) -> Void
+    let onToggleCollect: (NodeID) -> Void
+    let onShowInFinder: (NodeID) -> Void
+    let onQuickLook: (NodeID) -> Void
+
+    var body: some View {
+        FileOutlineView(
+            snapshot: snapshot,
+            focusedNodeID: focusedNodeID,
+            sizeMetric: sizeMetric,
+            hoveredNodeID: hoverStore.hoveredNodeID,
+            collectedIDs: collectedIDs,
+            onHover: { id in hoverStore.hoveredNodeID = id },
+            onDrillDown: onDrillDown,
+            onToggleCollect: onToggleCollect,
+            onShowInFinder: onShowInFinder,
+            onQuickLook: onQuickLook
+        )
+    }
+}
+
+private struct SpaceAnalyzerScanningView: View {
+    @ObservedObject var progressStore: ScanProgressStore
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Spacer()
+            VStack(spacing: 12) {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle())
+                Text("正在高速扫描磁盘空间...")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+
+                if let prog = progressStore.progress {
+                    Text("已扫描 \(ByteFormatting.format(prog.scannedBytes)) · \(prog.scannedFiles) 个文件 · \(prog.scannedDirectories) 个文件夹")
+                        .font(NativeTheme.monospacedDigit(size: 12.5))
+                        .foregroundColor(NativeTheme.secondaryText)
+                    Text(prog.currentPath)
+                        .font(.system(size: 11))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: 460)
+                }
+
+                Button("取消扫描", action: onCancel)
+                    .buttonStyle(SecondaryButtonStyle())
+                    .padding(.top, 4)
+            }
+            .styleACard(padding: 20)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

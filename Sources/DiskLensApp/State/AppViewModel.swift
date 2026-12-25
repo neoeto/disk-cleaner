@@ -102,7 +102,40 @@ enum LargeFileFilter: String, CaseIterable, Identifiable {
 }
 
 @MainActor
+final class ScanProgressStore: ObservableObject {
+    @Published var progress: ScanProgress?
+}
+
+@MainActor
+final class DuplicateProgressStore: ObservableObject {
+    @Published var progress: DuplicateScanProgress?
+}
+
+@MainActor
+final class DeletionProgressStore: ObservableObject {
+    @Published var progress: DeletionProgress?
+}
+
+@MainActor
+final class HoverStateStore: ObservableObject {
+    @Published var hoveredNodeID: NodeID?
+}
+
+@MainActor
+final class UpdateProgressStore: ObservableObject {
+    @Published var progress: Double = 0
+    @Published var installStatus: String?
+}
+
+@MainActor
 final class AppViewModel: ObservableObject {
+    // High-frequency live state isolated from root view model to avoid full-tree / top-bar invalidations
+    let scanProgressStore = ScanProgressStore()
+    let duplicateProgressStore = DuplicateProgressStore()
+    let deletionProgressStore = DeletionProgressStore()
+    let hoverStateStore = HoverStateStore()
+    let updateProgressStore = UpdateProgressStore()
+
     @Published var selectedTab: SidebarTab = .overview
     @Published var volumes: [VolumeInfo] = []
     @Published var selectedScanURL: URL
@@ -110,13 +143,11 @@ final class AppViewModel: ObservableObject {
 
     // Space Analyzer state
     @Published var isScanning: Bool = false
-    @Published var scanProgress: ScanProgress?
     @Published var scanError: String?
     @Published var snapshot: FileTreeSnapshot?
     @Published var focusedNodeID: NodeID = 0
     @Published var vizMode: VisualizationMode = .sunburst
     @Published var sizeMetric: SizeMetric = .allocated
-    @Published var hoveredNodeID: NodeID?
 
     // Smart Clean state
     @Published var isScanningJunk: Bool = false
@@ -130,7 +161,7 @@ final class AppViewModel: ObservableObject {
     @Published var duplicateRootURL: URL
     @Published var duplicateMinBytes: Int64 = 1_000_000
     @Published var isScanningDuplicates: Bool = false
-    @Published var duplicateProgress: DuplicateScanProgress?
+    @Published var hasCompletedDuplicateScan: Bool = false
     @Published var duplicateGroups: [DuplicateGroup] = []
     @Published var duplicateError: String?
 
@@ -177,14 +208,11 @@ final class AppViewModel: ObservableObject {
     @Published var availableUpdate: ReleaseUpdateInfo?
     @Published var updateStatusMessage: String?
     @Published var isInstallingUpdate: Bool = false
-    @Published var updateProgress: Double = 0
-    @Published var updateInstallStatus: String?
     @Published var updateErrorMessage: String?
 
     // Collector & Deletion state
     @Published var collectorItems: [CollectorItem] = []
     @Published var isCleaning: Bool = false
-    @Published var deletionProgress: DeletionProgress?
     @Published var deletionCompletedSummary: String?
     @Published var lastCleanBanner: String?
     @Published var auditEntries: [AuditLogEntry] = []
@@ -302,7 +330,7 @@ final class AppViewModel: ObservableObject {
         set {
             if newValue {
                 deletionCompletedSummary = nil
-                if !isCleaning { deletionProgress = nil }
+                if !isCleaning { deletionProgressStore.progress = nil }
                 activeSheet = .cleanConfirmation
             } else if activeSheet == .cleanConfirmation {
                 activeSheet = nil
@@ -427,9 +455,9 @@ final class AppViewModel: ObservableObject {
     func downloadAndInstallUpdate() {
         guard let release = availableUpdate, !isInstallingUpdate else { return }
         isInstallingUpdate = true
-        updateProgress = 0
+        updateProgressStore.progress = 0
         updateErrorMessage = nil
-        updateInstallStatus = "准备下载更新..."
+        updateProgressStore.installStatus = "准备下载更新..."
 
         Task {
             do {
@@ -437,15 +465,15 @@ final class AppViewModel: ObservableObject {
                     Task { @MainActor in
                         switch stage {
                         case .downloading(let progress):
-                            self.updateProgress = progress
-                            self.updateInstallStatus = "正在下载安装包... \(Int(progress * 100))%"
+                            self.updateProgressStore.progress = progress
+                            self.updateProgressStore.installStatus = "正在下载安装包... \(Int(progress * 100))%"
                         case .verifyingChecksum:
-                            self.updateProgress = 1.0
-                            self.updateInstallStatus = "正在校验 SHA-256 完整性..."
+                            self.updateProgressStore.progress = 1.0
+                            self.updateProgressStore.installStatus = "正在校验 SHA-256 完整性..."
                         case .extracting:
-                            self.updateInstallStatus = "正在解压并验证签名..."
+                            self.updateProgressStore.installStatus = "正在解压并验证签名..."
                         case .installing:
-                            self.updateInstallStatus = "正在替换应用并准备重启..."
+                            self.updateProgressStore.installStatus = "正在替换应用并准备重启..."
                         }
                     }
                 }
@@ -453,20 +481,20 @@ final class AppViewModel: ObservableObject {
                 self.isInstallingUpdate = false
                 switch result {
                 case .readyToTerminateForRelaunch:
-                    self.updateInstallStatus = "更新已就绪，正在重启 DiskLens..."
+                    self.updateProgressStore.installStatus = "更新已就绪，正在重启 DiskLens..."
                     if let terminate = self.onRequestTerminateForUpdate {
                         terminate()
                     } else {
                         NSApp.terminate(nil)
                     }
                 case .savedToDownloads(let fileURL):
-                    self.updateInstallStatus = "安装包已保存至「下载」：\(fileURL.lastPathComponent)"
+                    self.updateProgressStore.installStatus = "安装包已保存至「下载」：\(fileURL.lastPathComponent)"
                     NSWorkspace.shared.activateFileViewerSelecting([fileURL])
                 }
             } catch {
                 self.isInstallingUpdate = false
                 self.updateErrorMessage = error.localizedDescription
-                self.updateInstallStatus = nil
+                self.updateProgressStore.installStatus = nil
             }
         }
     }
@@ -483,14 +511,14 @@ final class AppViewModel: ObservableObject {
 
         isScanning = true
         scanError = nil
-        scanProgress = ScanProgress(scannedBytes: 0, scannedFiles: 0, scannedDirectories: 0, currentPath: targetURL.path)
-        hoveredNodeID = nil
+        scanProgressStore.progress = ScanProgress(scannedBytes: 0, scannedFiles: 0, scannedDirectories: 0, currentPath: targetURL.path)
+        hoverStateStore.hoveredNodeID = nil
 
         Task {
             do {
                 let result = try await scanner.scan(rootURL: targetURL, cancellation: token) { progress in
                     Task { @MainActor in
-                        self.scanProgress = progress
+                        self.scanProgressStore.progress = progress
                     }
                 }
                 self.snapshot = result
@@ -534,7 +562,7 @@ final class AppViewModel: ObservableObject {
               let node = snapshot.node(for: nodeID),
               node.isDirectory else { return }
         focusedNodeID = nodeID
-        hoveredNodeID = nil
+        hoverStateStore.hoveredNodeID = nil
     }
 
     func drillUp() {
@@ -542,12 +570,12 @@ final class AppViewModel: ObservableObject {
               let current = snapshot.node(for: focusedNodeID),
               current.parentID >= 0 else { return }
         focusedNodeID = current.parentID
-        hoveredNodeID = nil
+        hoverStateStore.hoveredNodeID = nil
     }
 
     func jumpToAncestor(_ nodeID: NodeID) {
         focusedNodeID = nodeID
-        hoveredNodeID = nil
+        hoverStateStore.hoveredNodeID = nil
     }
 
     func showInFinder(nodeID: NodeID) {
@@ -603,8 +631,9 @@ final class AppViewModel: ObservableObject {
         duplicateCancellation = token
 
         isScanningDuplicates = true
+        hasCompletedDuplicateScan = false
         duplicateError = nil
-        duplicateProgress = nil
+        duplicateProgressStore.progress = nil
         let minBytes = duplicateMinBytes
 
         Task {
@@ -615,10 +644,11 @@ final class AppViewModel: ObservableObject {
                     cancellation: token
                 ) { progress in
                     Task { @MainActor in
-                        self.duplicateProgress = progress
+                        self.duplicateProgressStore.progress = progress
                     }
                 }
                 self.duplicateGroups = groups
+                self.hasCompletedDuplicateScan = true
                 self.isScanningDuplicates = false
                 self.duplicateCancellation = nil
             } catch is CancellationError {
@@ -898,7 +928,7 @@ final class AppViewModel: ObservableObject {
         let totalEst = itemsToDelete.reduce(Int64(0)) { $0 + $1.sizeBytes }
         let mode: DeletionMode = permanent ? .permanent : .trash
         let metric = sizeMetric
-        deletionProgress = DeletionProgress(
+        deletionProgressStore.progress = DeletionProgress(
             phase: permanent ? .preparing : .deleting,
             mode: mode,
             completedItems: 0,
@@ -929,7 +959,7 @@ final class AppViewModel: ObservableObject {
                 onProgress: { progress in
                     Task { @MainActor in
                         guard self.isCleaning else { return }
-                        self.deletionProgress = progress
+                        self.deletionProgressStore.progress = progress
                     }
                 }
             )
@@ -987,7 +1017,7 @@ final class AppViewModel: ObservableObject {
                         deletedContentDirectoryPaths: succeededContentDirSet
                     )
                     self.snapshot = prunedSnapshot
-                    self.hoveredNodeID = nil
+                    self.hoverStateStore.hoveredNodeID = nil
 
                     var cursorURL = previousFocusedURL
                     var restoredID: NodeID?

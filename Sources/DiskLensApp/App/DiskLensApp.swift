@@ -82,22 +82,38 @@ final class DiskLensAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 private struct WindowBridgeView: NSViewRepresentable {
     let onWindow: (NSWindow) -> Void
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        DispatchQueue.main.async {
-            if let window = view.window {
-                onWindow(window)
-            }
-        }
+        attachIfNeeded(view: view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        if let window = nsView.window {
+        attachIfNeeded(view: nsView, coordinator: context.coordinator)
+    }
+
+    private func attachIfNeeded(view: NSView, coordinator: Coordinator) {
+        if let window = view.window {
+            if coordinator.attachedWindow === window { return }
+            coordinator.attachedWindow = window
             DispatchQueue.main.async {
                 onWindow(window)
             }
+            return
         }
+        DispatchQueue.main.async {
+            guard let window = view.window, coordinator.attachedWindow !== window else { return }
+            coordinator.attachedWindow = window
+            onWindow(window)
+        }
+    }
+
+    final class Coordinator {
+        weak var attachedWindow: NSWindow?
     }
 }
 

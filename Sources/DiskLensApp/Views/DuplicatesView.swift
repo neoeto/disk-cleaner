@@ -15,11 +15,23 @@ struct DuplicatesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
+            DuplicatesHeaderBar(
+                rootPath: viewModel.duplicateRootURL.path,
+                minBytes: viewModel.duplicateMinBytes,
+                isScanning: viewModel.isScanningDuplicates,
+                onSelectMinBytes: { viewModel.duplicateMinBytes = $0 },
+                onChooseFolder: { viewModel.chooseDuplicateFolderAndScan() },
+                onCancel: { viewModel.cancelDuplicateScan() },
+                onStartScan: { viewModel.startDuplicateScan() }
+            )
+            .equatable()
             GlassDivider()
 
             if viewModel.isScanningDuplicates {
-                scanningView
+                DuplicatesScanningView(
+                    progressStore: viewModel.duplicateProgressStore,
+                    onCancel: { viewModel.cancelDuplicateScan() }
+                )
             } else if let err = viewModel.duplicateError {
                 errorView(err)
             } else if viewModel.duplicateGroups.isEmpty {
@@ -29,52 +41,6 @@ struct DuplicatesView: View {
             }
         }
         .background(Color.clear)
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("重复文件查重")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text(viewModel.duplicateRootURL.path)
-                    .font(.system(size: 11))
-                    .foregroundColor(NativeTheme.tertiaryText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-            .frame(maxWidth: 260, alignment: .leading)
-
-            Spacer()
-
-            Picker("", selection: $viewModel.duplicateMinBytes) {
-                Text("> 1 MB").tag(Int64(1_000_000))
-                Text("> 10 MB").tag(Int64(10_000_000))
-                Text("> 50 MB").tag(Int64(50_000_000))
-            }
-            .pickerStyle(SegmentedPickerStyle())
-            .frame(width: 210)
-
-            Button("选择目录...") {
-                viewModel.chooseDuplicateFolderAndScan()
-            }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(viewModel.isScanningDuplicates)
-
-            if viewModel.isScanningDuplicates {
-                Button("取消") {
-                    viewModel.cancelDuplicateScan()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            } else {
-                Button("开始查重") {
-                    viewModel.startDuplicateScan()
-                }
-                .buttonStyle(PrimaryAccentButtonStyle())
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(GlassSurfaceBackground(role: .headerBar))
     }
 
     private var resultsView: some View {
@@ -214,29 +180,6 @@ struct DuplicatesView: View {
         .padding(.vertical, 3)
     }
 
-    private var scanningView: some View {
-        VStack(spacing: 14) {
-            Spacer()
-            VStack(spacing: 10) {
-                ProgressView()
-                Text(viewModel.duplicateProgress?.stage.displayName ?? "正在准备查重...")
-                    .font(.system(size: 14.5, weight: .semibold))
-                if let p = viewModel.duplicateProgress, p.totalCandidates > 0 {
-                    Text("已处理 \(p.processedCount) / \(p.totalCandidates) 个候选文件")
-                        .font(NativeTheme.monospacedDigit(size: 12))
-                        .foregroundColor(NativeTheme.secondaryText)
-                }
-                Button("取消") {
-                    viewModel.cancelDuplicateScan()
-                }
-                .buttonStyle(SecondaryButtonStyle())
-            }
-            .styleACard(padding: 20)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
     private func errorView(_ msg: String) -> some View {
         VStack(spacing: 10) {
             Spacer()
@@ -259,7 +202,7 @@ struct DuplicatesView: View {
             Image(systemName: "doc.on.doc")
                 .font(.system(size: 36, weight: .light))
                 .foregroundColor(NativeTheme.accent)
-            Text(viewModel.duplicateProgress?.stage == .completed ? "未发现重复文件" : "三段式极速重复文件查重")
+            Text(viewModel.hasCompletedDuplicateScan ? "未发现重复文件" : "三段式极速重复文件查重")
                 .font(.system(size: 15, weight: .semibold))
             Text("依次按体积分组、首尾 4 KB 校验与全量 SHA-256 精确比对，避免无谓全盘读 I/O")
                 .font(.system(size: 12))
@@ -279,5 +222,91 @@ struct DuplicatesView: View {
         } else {
             expandedGroupIDs.insert(id)
         }
+    }
+}
+
+private struct DuplicatesHeaderBar: View, Equatable {
+    let rootPath: String
+    let minBytes: Int64
+    let isScanning: Bool
+    let onSelectMinBytes: (Int64) -> Void
+    let onChooseFolder: () -> Void
+    let onCancel: () -> Void
+    let onStartScan: () -> Void
+
+    static func == (lhs: DuplicatesHeaderBar, rhs: DuplicatesHeaderBar) -> Bool {
+        lhs.rootPath == rhs.rootPath
+            && lhs.minBytes == rhs.minBytes
+            && lhs.isScanning == rhs.isScanning
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("重复文件查重")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text(rootPath)
+                    .font(.system(size: 11))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: 260, alignment: .leading)
+
+            Spacer()
+
+            Picker("", selection: Binding(get: { minBytes }, set: onSelectMinBytes)) {
+                Text("> 1 MB").tag(Int64(1_000_000))
+                Text("> 10 MB").tag(Int64(10_000_000))
+                Text("> 50 MB").tag(Int64(50_000_000))
+            }
+            .labelsHidden()
+            .pickerStyle(SegmentedPickerStyle())
+            .frame(width: 204)
+
+            Button("选择目录...", action: onChooseFolder)
+                .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+                .disabled(isScanning)
+
+            if isScanning {
+                Button("取消", action: onCancel)
+                    .buttonStyle(SecondaryButtonStyle())
+                    .fixedSize()
+            } else {
+                Button("开始查重", action: onStartScan)
+                    .buttonStyle(PrimaryAccentButtonStyle())
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(GlassSurfaceBackground(role: .headerBar))
+    }
+}
+
+private struct DuplicatesScanningView: View {
+    @ObservedObject var progressStore: DuplicateProgressStore
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer()
+            VStack(spacing: 10) {
+                ProgressView()
+                Text(progressStore.progress?.stage.displayName ?? "正在准备查重...")
+                    .font(.system(size: 14.5, weight: .semibold))
+                if let p = progressStore.progress, p.totalCandidates > 0 {
+                    Text("已处理 \(p.processedCount) / \(p.totalCandidates) 个候选文件")
+                        .font(NativeTheme.monospacedDigit(size: 12))
+                        .foregroundColor(NativeTheme.secondaryText)
+                }
+                Button("取消", action: onCancel)
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            .styleACard(padding: 20)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

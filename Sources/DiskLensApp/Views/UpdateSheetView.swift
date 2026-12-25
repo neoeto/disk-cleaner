@@ -68,24 +68,10 @@ struct UpdateSheetView: View {
                     )
                 }
 
-                if viewModel.isInstallingUpdate || viewModel.updateInstallStatus != nil {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if viewModel.isInstallingUpdate {
-                            ProgressView(value: viewModel.updateProgress)
-                        }
-                        if let status = viewModel.updateInstallStatus {
-                            Text(status)
-                                .font(NativeTheme.monospacedDigit(size: 11.5))
-                                .foregroundColor(NativeTheme.secondaryText)
-                        }
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(NativeTheme.accentSoft)
-                    )
-                }
+                UpdateInstallProgressSection(
+                    progressStore: viewModel.updateProgressStore,
+                    isInstalling: viewModel.isInstallingUpdate
+                )
 
                 if let err = viewModel.updateErrorMessage {
                     HStack(spacing: 8) {
@@ -146,5 +132,31 @@ struct UpdateSheetView: View {
         .frame(width: 470)
         .background(GlassSurfaceBackground(role: .modalSheet))
         .background(GlassSheetWindowConfigurator())
+    }
+}
+
+private struct UpdateInstallProgressSection: View {
+    @ObservedObject var progressStore: UpdateProgressStore
+    let isInstalling: Bool
+
+    var body: some View {
+        if isInstalling || progressStore.installStatus != nil {
+            VStack(alignment: .leading, spacing: 6) {
+                if isInstalling {
+                    ProgressView(value: progressStore.progress)
+                }
+                if let status = progressStore.installStatus {
+                    Text(status)
+                        .font(NativeTheme.monospacedDigit(size: 11.5))
+                        .foregroundColor(NativeTheme.secondaryText)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(NativeTheme.accentSoft)
+            )
+        }
     }
 }

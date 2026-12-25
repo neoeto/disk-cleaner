@@ -162,12 +162,12 @@ struct FileOutlineView: NSViewRepresentable {
         guard let outline = coord.outlineView else { return }
         if needsReload {
             outline.reloadData()
+            DispatchQueue.main.async {
+                outline.syncColumnWidths()
+            }
         } else if collectedChanged || hoverChanged {
             outline.reloadData(forRowIndexes: IndexSet(integersIn: 0..<outline.numberOfRows),
                                columnIndexes: IndexSet(integersIn: 0..<outline.numberOfColumns))
-        }
-        DispatchQueue.main.async {
-            outline.syncColumnWidths()
         }
     }
 

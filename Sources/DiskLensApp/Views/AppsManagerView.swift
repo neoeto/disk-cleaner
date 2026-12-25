@@ -41,12 +41,13 @@ struct AppsManagerView: View {
 
     private var headerBar: some View {
         HStack(spacing: 12) {
-            Picker("", selection: $viewModel.appsSubTab) {
-                Text("已安装应用 (\(viewModel.installedApps.count))").tag(AppsSubTab.installed)
-                Text("孤儿残留 (\(viewModel.orphanLeftovers.count))").tag(AppsSubTab.leftovers)
-            }
-            .pickerStyle(SegmentedPickerStyle())
-            .frame(width: 260)
+            AppsSubTabPicker(
+                selection: viewModel.appsSubTab,
+                installedCount: viewModel.installedApps.count,
+                leftoversCount: viewModel.orphanLeftovers.count,
+                onSelect: { viewModel.appsSubTab = $0 }
+            )
+            .equatable()
 
             // macOS 11-compatible search box
             HStack(spacing: 6) {
@@ -80,13 +81,11 @@ struct AppsManagerView: View {
             Spacer()
 
             if viewModel.appsSubTab == .installed {
-                Picker("", selection: $viewModel.appSortOrder) {
-                    ForEach(AppSortOrder.allCases) { order in
-                        Text(order.title).tag(order)
-                    }
-                }
-                .pickerStyle(SegmentedPickerStyle())
-                .frame(width: 146)
+                AppsSortOrderPicker(
+                    selection: viewModel.appSortOrder,
+                    onSelect: { viewModel.appSortOrder = $0 }
+                )
+                .equatable()
             }
 
             Button(action: { viewModel.scanApps() }) {
@@ -96,6 +95,7 @@ struct AppsManagerView: View {
                 }
             }
             .buttonStyle(SecondaryButtonStyle())
+            .fixedSize()
             .disabled(viewModel.isScanningApps)
         }
         .padding(.horizontal, 12)
@@ -405,5 +405,48 @@ struct AppsManagerView: View {
         } else {
             expandedOrphanIDs.insert(id)
         }
+    }
+}
+
+private struct AppsSubTabPicker: View, Equatable {
+    let selection: AppsSubTab
+    let installedCount: Int
+    let leftoversCount: Int
+    let onSelect: (AppsSubTab) -> Void
+
+    static func == (lhs: AppsSubTabPicker, rhs: AppsSubTabPicker) -> Bool {
+        lhs.selection == rhs.selection
+            && lhs.installedCount == rhs.installedCount
+            && lhs.leftoversCount == rhs.leftoversCount
+    }
+
+    var body: some View {
+        Picker("", selection: Binding(get: { selection }, set: onSelect)) {
+            Text("已安装应用 (\(installedCount))").tag(AppsSubTab.installed)
+            Text("孤儿残留 (\(leftoversCount))").tag(AppsSubTab.leftovers)
+        }
+        .labelsHidden()
+        .pickerStyle(SegmentedPickerStyle())
+        .frame(width: 254)
+    }
+}
+
+private struct AppsSortOrderPicker: View, Equatable {
+    let selection: AppSortOrder
+    let onSelect: (AppSortOrder) -> Void
+
+    static func == (lhs: AppsSortOrderPicker, rhs: AppsSortOrderPicker) -> Bool {
+        lhs.selection == rhs.selection
+    }
+
+    var body: some View {
+        Picker("", selection: Binding(get: { selection }, set: onSelect)) {
+            ForEach(AppSortOrder.allCases) { order in
+                Text(order.title).tag(order)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(SegmentedPickerStyle())
+        .frame(width: 142)
     }
 }

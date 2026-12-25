@@ -29,10 +29,18 @@ struct VisualEffectView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = state
-        nsView.isEmphasized = isEmphasized
+        if nsView.material != material {
+            nsView.material = material
+        }
+        if nsView.blendingMode != blendingMode {
+            nsView.blendingMode = blendingMode
+        }
+        if nsView.state != state {
+            nsView.state = state
+        }
+        if nsView.isEmphasized != isEmphasized {
+            nsView.isEmphasized = isEmphasized
+        }
     }
 }
 
@@ -122,7 +130,7 @@ struct RandomColorBlocksView: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .blur(radius: preset.kind == .geometricBlocks ? 14 : 46)
+            .blur(radius: preset.kind == .geometricBlocks ? 18 : 52)
             .opacity(intensity)
             .drawingGroup()
             .clipped()
@@ -207,12 +215,7 @@ struct GlassSurfaceBackground: View {
                             seed: glass.backdropSeed,
                             intensity: glass.backdropIntensity
                         )
-                        VisualEffectView(
-                            material: .hudWindow,
-                            blendingMode: .withinWindow,
-                            state: .active
-                        )
-                        .opacity(0.45)
+                        backdropVeilColor
                     }
                 }
                 tintColor
@@ -240,6 +243,15 @@ struct GlassSurfaceBackground: View {
             return .headerView
         case .modalSheet, .popover:
             return .popover
+        }
+    }
+
+    private var backdropVeilColor: Color {
+        switch role {
+        case .modalSheet, .popover:
+            return NativeTheme.glassModalTint.opacity(0.20)
+        default:
+            return NativeTheme.glassCanvasTint.opacity(0.20)
         }
     }
 
@@ -282,21 +294,42 @@ struct GlassDivider: View {
 }
 
 struct GlassSheetWindowConfigurator: NSViewRepresentable {
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        configureWindow(for: view)
+        configureWindow(for: view, coordinator: context.coordinator)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        configureWindow(for: nsView)
+        configureWindow(for: nsView, coordinator: context.coordinator)
     }
 
-    private func configureWindow(for view: NSView) {
+    private func configureWindow(for view: NSView, coordinator: Coordinator) {
+        if let window = view.window {
+            if coordinator.configuredWindow === window && !window.isOpaque && window.backgroundColor == .clear {
+                return
+            }
+            coordinator.configuredWindow = window
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            return
+        }
         DispatchQueue.main.async {
             guard let window = view.window else { return }
+            if coordinator.configuredWindow === window && !window.isOpaque && window.backgroundColor == .clear {
+                return
+            }
+            coordinator.configuredWindow = window
             window.isOpaque = false
             window.backgroundColor = .clear
         }
+    }
+
+    final class Coordinator {
+        weak var configuredWindow: NSWindow?
     }
 }
