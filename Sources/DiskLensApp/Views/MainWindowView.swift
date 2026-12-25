@@ -17,7 +17,9 @@ struct MainWindowView: View {
 
                     GeometryReader { geo in
                         let shouldDockAI = geo.size.width >= 1000
-                        let panelWidth = min(336, max(280, geo.size.width - 28))
+                        let maxAllowedPanelWidth: CGFloat = shouldDockAI
+                            ? max(AIAdvisorViewModel.minPanelWidth, min(AIAdvisorViewModel.maxPanelWidth, geo.size.width - 560))
+                            : max(AIAdvisorViewModel.minPanelWidth, min(AIAdvisorViewModel.maxPanelWidth, geo.size.width - 36))
 
                         ZStack(alignment: .trailing) {
                             HStack(spacing: 0) {
@@ -37,7 +39,7 @@ struct MainWindowView: View {
                                     AIInspectorHostView(
                                         viewModel: viewModel,
                                         aiViewModel: viewModel.aiAdvisor,
-                                        panelWidth: panelWidth,
+                                        maxAllowedWidth: maxAllowedPanelWidth,
                                         isOverlay: false
                                     )
                                 }
@@ -48,7 +50,7 @@ struct MainWindowView: View {
                                 AIInspectorHostView(
                                     viewModel: viewModel,
                                     aiViewModel: viewModel.aiAdvisor,
-                                    panelWidth: panelWidth,
+                                    maxAllowedWidth: maxAllowedPanelWidth,
                                     isOverlay: true
                                 )
                                 .frame(height: geo.size.height)

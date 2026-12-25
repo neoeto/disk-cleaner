@@ -24,6 +24,11 @@ struct AIInspectionTarget: Identifiable, Equatable {
 final class AIAdvisorViewModel: ObservableObject {
     // MARK: - Panel & Inspection State
     @Published var isPanelVisible: Bool = false
+    @Published var preferredPanelWidth: CGFloat {
+        didSet {
+            UserDefaults.standard.set(Double(preferredPanelWidth), forKey: Self.panelWidthKey)
+        }
+    }
     @Published var currentTarget: AIInspectionTarget?
     @Published var localAnalysis: AIFileAnalysis?
     @Published var aiAnalysis: AIFileAnalysis?
@@ -73,6 +78,11 @@ final class AIAdvisorViewModel: ObservableObject {
     private var analyzeTask: Task<Void, Never>?
     private var chatTask: Task<Void, Never>?
 
+    static let defaultPanelWidth: CGFloat = 348
+    static let minPanelWidth: CGFloat = 280
+    static let maxPanelWidth: CGFloat = 720
+
+    private static let panelWidthKey = "DiskLens.AI.panelWidth"
     private static let providerKey = "DiskLens.AI.providerPreset"
     private static func baseURLKey(for preset: AIProviderPreset) -> String {
         "DiskLens.AI.baseURL.\(preset.rawValue)"
@@ -83,6 +93,12 @@ final class AIAdvisorViewModel: ObservableObject {
 
     init(service: AIAdvisorService = AIAdvisorService()) {
         self.service = service
+        let savedWidth = UserDefaults.standard.double(forKey: Self.panelWidthKey)
+        if savedWidth >= Double(Self.minPanelWidth) && savedWidth <= Double(Self.maxPanelWidth) {
+            self.preferredPanelWidth = CGFloat(savedWidth)
+        } else {
+            self.preferredPanelWidth = Self.defaultPanelWidth
+        }
         if let raw = UserDefaults.standard.string(forKey: Self.providerKey),
            let savedPreset = AIProviderPreset(rawValue: raw) {
             self.providerPreset = savedPreset
@@ -90,6 +106,18 @@ final class AIAdvisorViewModel: ObservableObject {
             self.providerPreset = .deepSeek
         }
         loadPerProviderSettings(for: providerPreset)
+    }
+
+    func updatePanelWidth(_ width: CGFloat, maxAllowed: CGFloat) {
+        let upper = max(Self.minPanelWidth, min(Self.maxPanelWidth, maxAllowed))
+        let clamped = min(upper, max(Self.minPanelWidth, round(width)))
+        if abs(preferredPanelWidth - clamped) >= 1 {
+            preferredPanelWidth = clamped
+        }
+    }
+
+    func resetPanelWidth() {
+        preferredPanelWidth = Self.defaultPanelWidth
     }
 
     var configuration: AIConfiguration {

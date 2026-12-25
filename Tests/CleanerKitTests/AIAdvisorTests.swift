@@ -331,4 +331,104 @@ final class AIAdvisorTests: XCTestCase {
         }
         XCTAssertEqual(assembled, "删除后不会丢失个人文件。")
     }
+
+    // MARK: - 7. Markdown Parser (Headings, Tables, Code Blocks, Lists, Inline & Streaming Safety)
+    func testMarkdownParserHandlesHeadingsTablesCodeBlocksListsAndInlines() {
+        let md = """
+        ## 结论：不会影响登录态
+
+        `~/.npm/_cacache` 是**纯粹的内容缓存**，可放心清理。
+
+        ### 具体逐项确认
+
+        | 项目 | 位置 | 是否受影响 |
+        |---|---|---|
+        | npm 凭据 | `~/.npmrc` | 不受影响 |
+        | 依赖包 | `node_modules` | 无影响 |
+
+        - 第一项 *斜体* 说明
+        - 第二项 ~~删除线~~ 说明
+
+        1. 先关闭终端
+        2. 运行 `npm cache clean --force`
+
+        ```bash
+        npm cache clean --force
+        ```
+
+        > 提示：清理后仅首次安装稍慢。
+        """
+
+        let blocks = MarkdownParser.parseBlocks(md)
+        XCTAssertEqual(blocks.count, 8)
+
+        guard case .heading(let h2Level, let h2Inlines) = blocks[0] else {
+            return XCTFail("Expected H2 heading at index 0")
+        }
+        XCTAssertEqual(h2Level, 2)
+        XCTAssertEqual(h2Inlines, [.text("结论：不会影响登录态")])
+
+        guard case .paragraph(let pInlines) = blocks[1] else {
+            return XCTFail("Expected paragraph at index 1")
+        }
+        XCTAssertEqual(pInlines, [
+            .code("~/.npm/_cacache"),
+            .text(" 是"),
+            .bold("纯粹的内容缓存"),
+            .text("，可放心清理。")
+        ])
+
+        guard case .heading(let h3Level, _) = blocks[2] else {
+            return XCTFail("Expected H3 heading at index 2")
+        }
+        XCTAssertEqual(h3Level, 3)
+
+        guard case .table(let headers, let rows) = blocks[3] else {
+            return XCTFail("Expected table at index 3")
+        }
+        XCTAssertEqual(headers.count, 3)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0][1], [.code("~/.npmrc")])
+
+        guard case .bulletList(let bullets) = blocks[4] else {
+            return XCTFail("Expected bullet list at index 4")
+        }
+        XCTAssertEqual(bullets.count, 2)
+        XCTAssertTrue(bullets[0].contains(.italic("斜体")))
+        XCTAssertTrue(bullets[1].contains(.strikethrough("删除线")))
+
+        guard case .orderedList(let ordered) = blocks[5] else {
+            return XCTFail("Expected ordered list at index 5")
+        }
+        XCTAssertEqual(ordered.count, 2)
+        XCTAssertEqual(ordered[1].number, "2.")
+
+        guard case .codeBlock(let lang, let code) = blocks[6] else {
+            return XCTFail("Expected code block at index 6")
+        }
+        XCTAssertEqual(lang, "bash")
+        XCTAssertEqual(code, "npm cache clean --force")
+
+        guard case .blockquote(let quoteInlines) = blocks[7] else {
+            return XCTFail("Expected blockquote at index 7")
+        }
+        XCTAssertEqual(quoteInlines, [.text("提示：清理后仅首次安装稍慢。")])
+    }
+
+    func testMarkdownParserIsStreamingSafeWithUnclosedDelimiters() {
+        let partial = """
+        ### 正在输出
+        这是**尚未闭合的粗体和 `未闭合代码
+        ```zsh
+        echo "streaming"
+        """
+        let blocks = MarkdownParser.parseBlocks(partial)
+        XCTAssertEqual(blocks.count, 3)
+        if case .codeBlock(let lang, let code) = blocks[2] {
+            XCTAssertEqual(lang, "zsh")
+            XCTAssertEqual(code, #"echo "streaming""#)
+        } else {
+            XCTFail("Unclosed fenced code block should still render cleanly during streaming")
+        }
+    }
 }

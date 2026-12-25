@@ -3,25 +3,42 @@ import CleanerKit
 import DiskCore
 import SwiftUI
 
-/// Isolated host so opening/closing or streaming tokens inside the AI Inspector never invalidates `MainWindowView`.
+/// Isolated host so opening/closing, resizing, or streaming tokens inside the AI Inspector never invalidates `MainWindowView`.
 struct AIInspectorHostView: View {
     @ObservedObject var viewModel: AppViewModel
     @ObservedObject var aiViewModel: AIAdvisorViewModel
-    let panelWidth: CGFloat
+    let maxAllowedWidth: CGFloat
     let isOverlay: Bool
+
+    private var effectiveWidth: CGFloat {
+        min(maxAllowedWidth, max(AIAdvisorViewModel.minPanelWidth, aiViewModel.preferredPanelWidth))
+    }
 
     var body: some View {
         if aiViewModel.isPanelVisible {
-            HStack(spacing: 0) {
-                GlassDivider(vertical: true)
+            ZStack(alignment: .leading) {
                 AIInspectorPanelView(
                     viewModel: viewModel,
                     aiViewModel: aiViewModel,
                     isOverlay: isOverlay
                 )
-                .frame(width: panelWidth)
+                .frame(width: effectiveWidth)
                 .frame(maxHeight: .infinity)
+
+                AIInspectorResizeHandle(
+                    currentWidth: effectiveWidth,
+                    minWidth: AIAdvisorViewModel.minPanelWidth,
+                    maxWidth: maxAllowedWidth,
+                    onResize: { newWidth in
+                        aiViewModel.updatePanelWidth(newWidth, maxAllowed: maxAllowedWidth)
+                    },
+                    onResetWidth: {
+                        aiViewModel.resetPanelWidth()
+                    }
+                )
             }
+            .frame(width: effectiveWidth)
+            .frame(maxHeight: .infinity)
             .shadow(
                 color: isOverlay ? Color.black.opacity(0.22) : Color.clear,
                 radius: isOverlay ? 14 : 0,
@@ -29,6 +46,82 @@ struct AIInspectorHostView: View {
                 y: 0
             )
             .transition(.move(edge: .trailing))
+        }
+    }
+}
+
+private struct AIInspectorResizeHandle: View {
+    let currentWidth: CGFloat
+    let minWidth: CGFloat
+    let maxWidth: CGFloat
+    let onResize: (CGFloat) -> Void
+    let onResetWidth: () -> Void
+
+    @State private var isHovering = false
+    @State private var isDragging = false
+    @State private var dragStartWidth: CGFloat?
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            // Invisible 8pt drag hit target
+            Color.clear
+                .frame(width: 8)
+                .contentShape(Rectangle())
+
+            // Visible 1pt/2pt divider line along left edge
+            Rectangle()
+                .fill(isDragging || isHovering ? NativeTheme.accent.opacity(0.85) : NativeTheme.glassHairline)
+                .frame(width: isDragging || isHovering ? 2 : 1)
+
+            // Subtle grabber pill on hover or drag
+            if isHovering || isDragging {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(NativeTheme.accent)
+                    .frame(width: 3.5, height: 32)
+                    .offset(x: 1.5)
+            }
+        }
+        .frame(width: 8)
+        .frame(maxHeight: .infinity)
+        .background(HorizontalResizeCursorView())
+        .onHover { hovering in
+            isHovering = hovering
+        }
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if dragStartWidth == nil {
+                        dragStartWidth = currentWidth
+                        isDragging = true
+                    }
+                    let base = dragStartWidth ?? currentWidth
+                    // Dragging left (negative x) widens the right-side panel
+                    let proposed = base - value.translation.width
+                    let clamped = min(maxWidth, max(minWidth, proposed))
+                    onResize(clamped)
+                }
+                .onEnded { _ in
+                    dragStartWidth = nil
+                    isDragging = false
+                }
+        )
+        .onTapGesture(count: 2) {
+            onResetWidth()
+        }
+        .help("左右拖动调整 AI 面板宽度（双击恢复默认宽度）")
+    }
+}
+
+private struct HorizontalResizeCursorView: NSViewRepresentable {
+    func makeNSView(context: Context) -> CursorNSView {
+        CursorNSView()
+    }
+
+    func updateNSView(_ nsView: CursorNSView, context: Context) {}
+
+    final class CursorNSView: NSView {
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
         }
     }
 }
@@ -397,10 +490,7 @@ struct AIInspectorPanelView: View {
                             Text("•")
                                 .font(.system(size: 11.5, weight: .bold))
                                 .foregroundColor(badgeColor)
-                            Text(note)
-                                .font(.system(size: 11.5))
-                                .foregroundColor(NativeTheme.primaryText)
-                                .fixedSize(horizontal: false, vertical: true)
+                            MarkdownInlineText(rawText: note, fontSize: 11.5)
                         }
                     }
                 }
@@ -411,10 +501,7 @@ struct AIInspectorPanelView: View {
                     Label("更安全的替代方案", systemImage: "lightbulb")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(NativeTheme.accent)
-                    Text(alt)
-                        .font(.system(size: 11.5))
-                        .foregroundColor(NativeTheme.primaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    MarkdownInlineText(rawText: alt, fontSize: 11.5)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -432,10 +519,7 @@ struct AIInspectorPanelView: View {
             Label(title, systemImage: icon)
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(NativeTheme.secondaryText)
-            Text(content)
-                .font(.system(size: 11.5))
-                .foregroundColor(NativeTheme.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            MarkdownInlineText(rawText: content, fontSize: 11.5)
         }
     }
 
@@ -598,11 +682,17 @@ struct AIInspectorPanelView: View {
                             .font(.system(size: 11))
                             .foregroundColor(NativeTheme.secondaryText)
                     }
-                } else {
+                } else if isUser {
                     Text(msg.content)
                         .font(.system(size: 11.5))
-                        .foregroundColor(isUser ? .white : NativeTheme.primaryText)
+                        .foregroundColor(.white)
                         .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    MarkdownMessageView(
+                        markdown: msg.content,
+                        baseFontSize: 11.5,
+                        textColor: NativeTheme.primaryText
+                    )
                 }
 
                 if !isUser && !msg.isStreaming && !msg.content.isEmpty {
