@@ -63,6 +63,12 @@ final class AIAdvisorViewModel: ObservableObject {
             clearConnectionTestFeedback()
         }
     }
+    @Published var proxyURL: String = "" {
+        didSet {
+            UserDefaults.standard.set(proxyURL, forKey: Self.proxyURLKey)
+            clearConnectionTestFeedback()
+        }
+    }
     @Published var apiKeyInput: String = ""
     @Published var hasSavedAPIKey: Bool = false
     @Published var isTestingConnection: Bool = false
@@ -84,6 +90,7 @@ final class AIAdvisorViewModel: ObservableObject {
 
     private static let panelWidthKey = "DiskLens.AI.panelWidth"
     private static let providerKey = "DiskLens.AI.providerPreset"
+    private static let proxyURLKey = "DiskLens.AI.proxyURL"
     private static func baseURLKey(for preset: AIProviderPreset) -> String {
         "DiskLens.AI.baseURL.\(preset.rawValue)"
     }
@@ -105,6 +112,7 @@ final class AIAdvisorViewModel: ObservableObject {
         } else {
             self.providerPreset = .deepSeek
         }
+        self.proxyURL = UserDefaults.standard.string(forKey: Self.proxyURLKey) ?? ""
         loadPerProviderSettings(for: providerPreset)
     }
 
@@ -124,8 +132,13 @@ final class AIAdvisorViewModel: ObservableObject {
         AIConfiguration(
             provider: providerPreset,
             baseURL: baseURL,
-            model: model
+            model: model,
+            proxyURL: proxyURL
         )
+    }
+
+    var resolvedEndpointPreview: String? {
+        try? OpenAICompatibleClient.chatCompletionsURL(from: baseURL).absoluteString
     }
 
     var isAIConfigured: Bool {

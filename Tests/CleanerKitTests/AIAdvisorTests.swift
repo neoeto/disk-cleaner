@@ -431,4 +431,64 @@ final class AIAdvisorTests: XCTestCase {
             XCTFail("Unclosed fenced code block should still render cleanly during streaming")
         }
     }
+
+    // MARK: - 8. Proxy Parsing, Accept Header, Reasoning Fallback & Timeout Diagnostics
+    func testProxyDictionaryParsing() throws {
+        XCTAssertNil(try OpenAICompatibleClient.proxyDictionary(from: nil))
+        XCTAssertNil(try OpenAICompatibleClient.proxyDictionary(from: "   "))
+
+        let httpProxy = try OpenAICompatibleClient.proxyDictionary(from: "http://proxy.example.com:8080")
+        XCTAssertEqual(httpProxy?["HTTPProxy"] as? String, "proxy.example.com")
+        XCTAssertEqual(httpProxy?["HTTPPort"] as? Int, 8080)
+        XCTAssertEqual(httpProxy?["HTTPSProxy"] as? String, "proxy.example.com")
+        XCTAssertEqual(httpProxy?["HTTPSPort"] as? Int, 8080)
+
+        let bareHostPort = try OpenAICompatibleClient.proxyDictionary(from: "127.0.0.1:7890")
+        XCTAssertEqual(bareHostPort?["HTTPProxy"] as? String, "127.0.0.1")
+        XCTAssertEqual(bareHostPort?["HTTPPort"] as? Int, 7890)
+
+        XCTAssertThrowsError(try OpenAICompatibleClient.proxyDictionary(from: "ftp://bad.proxy:21"))
+    }
+
+    func testConnectionTestUsesJSONAcceptAndAcceptsReasoningContentFallback() async throws {
+        let client = OpenAICompatibleClient(session: makeMockSession())
+        AIMockURLProtocol.requestHandler = { req in
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Accept"), "application/json")
+            let body = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "content": "",
+                    "reasoning_content": "Thinking about OK"
+                  }
+                }
+              ]
+            }
+            """.data(using: .utf8)!
+            let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, body)
+        }
+
+        let config = AIConfiguration(provider: .deepSeek, baseURL: "https://api.deepseek.com", model: "deepseek-reasoner")
+        let result = try await client.testConnection(configuration: config, apiKey: "sk-valid")
+        XCTAssertEqual(result.modelReplyPreview, "Thinking about OK")
+    }
+
+    func testTimeoutErrorIncludesEndpointAndProxyDiagnostics() {
+        let timeoutErr = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: nil)
+        let endpoint = URL(string: "https://api.deepseek.com/v1/chat/completions")!
+
+        let noProxyErr = OpenAICompatibleClient.formatNetworkError(timeoutErr, endpoint: endpoint, proxyURL: nil)
+        XCTAssertTrue(noProxyErr.localizedDescription.contains("https://api.deepseek.com/v1/chat/completions"))
+        XCTAssertTrue(noProxyErr.localizedDescription.contains("-1001"))
+        XCTAssertTrue(noProxyErr.localizedDescription.contains("代理"))
+
+        let withProxyErr = OpenAICompatibleClient.formatNetworkError(
+            timeoutErr,
+            endpoint: endpoint,
+            proxyURL: "http://proxy.example.com:8080"
+        )
+        XCTAssertTrue(withProxyErr.localizedDescription.contains("http://proxy.example.com:8080"))
+    }
 }

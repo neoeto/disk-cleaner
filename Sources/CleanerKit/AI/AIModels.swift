@@ -61,17 +61,20 @@ public struct AIConfiguration: Codable, Equatable, Sendable {
     public var provider: AIProviderPreset
     public var baseURL: String
     public var model: String
+    public var proxyURL: String?
     public var timeoutSeconds: TimeInterval
 
     public init(
         provider: AIProviderPreset = .deepSeek,
         baseURL: String? = nil,
         model: String? = nil,
+        proxyURL: String? = nil,
         timeoutSeconds: TimeInterval = 45
     ) {
         self.provider = provider
         self.baseURL = baseURL ?? provider.defaultBaseURL
         self.model = model ?? provider.defaultModel
+        self.proxyURL = proxyURL
         self.timeoutSeconds = timeoutSeconds
     }
 
@@ -81,6 +84,13 @@ public struct AIConfiguration: Codable, Equatable, Sendable {
 
     public var trimmedModel: String {
         model.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var trimmedProxyURL: String? {
+        guard let raw = proxyURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        return raw
     }
 
     public func isReady(hasAPIKey: Bool) -> Bool {
@@ -365,6 +375,7 @@ public enum AIError: Error, LocalizedError, Equatable, Sendable {
     case missingConfiguration
     case missingAPIKey(String)
     case invalidBaseURL(String)
+    case invalidProxyURL(String)
     case httpError(Int, String)
     case invalidResponse
     case decodingFailed(String)
@@ -379,6 +390,8 @@ public enum AIError: Error, LocalizedError, Equatable, Sendable {
             return "尚未配置 \(providerName) 的 API Key，请前往「偏好设置」填写。"
         case .invalidBaseURL(let url):
             return "无效的 API 地址：\(url)"
+        case .invalidProxyURL(let proxy):
+            return "无效的代理地址：\(proxy)（示例：http://proxy.example.com:8080）"
         case .httpError(let code, let detail):
             switch code {
             case 401:

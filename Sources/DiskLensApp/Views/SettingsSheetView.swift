@@ -217,6 +217,18 @@ struct SettingsSheetView: View {
                         .font(.system(size: 11.5))
                 }
 
+                if let endpoint = aiViewModel.resolvedEndpointPreview {
+                    HStack(spacing: 8) {
+                        Spacer()
+                            .frame(width: 62)
+                        Text("实际接口：\(endpoint)")
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundColor(NativeTheme.tertiaryText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+
                 HStack(spacing: 8) {
                     Text("模型名称")
                         .font(.system(size: 11.5, weight: .medium))
@@ -253,6 +265,16 @@ struct SettingsSheetView: View {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                     }
+                }
+
+                HStack(spacing: 8) {
+                    Text("代理地址")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .frame(width: 62, alignment: .leading)
+                    TextField("可选，如 http://127.0.0.1:7890（留空跟随系统网络）", text: $aiViewModel.proxyURL)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .font(.system(size: 11.5))
                 }
             }
 

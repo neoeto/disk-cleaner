@@ -1,3 +1,4 @@
+import CFNetwork
 import Foundation
 
 public final class OpenAICompatibleClient: @unchecked Sendable {
@@ -5,6 +6,36 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
 
     public init(session: URLSession = .shared) {
         self.session = session
+    }
+
+    /// Parses an optional HTTP/HTTPS proxy URL (e.g. `http://proxy.example.com:8080` or `127.0.0.1:7890`)
+    /// into a CFNetwork `connectionProxyDictionary`.
+    public static func proxyDictionary(from rawProxyURL: String?) throws -> [AnyHashable: Any]? {
+        guard let raw = rawProxyURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+
+        let normalized = raw.contains("://") ? raw : "http://\(raw)"
+        guard let components = URLComponents(string: normalized),
+              let scheme = components.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = components.host, !host.isEmpty else {
+            throw AIError.invalidProxyURL(raw)
+        }
+
+        let port = components.port ?? (scheme == "https" ? 443 : 80)
+        guard port > 0 && port <= 65535 else {
+            throw AIError.invalidProxyURL(raw)
+        }
+
+        return [
+            kCFNetworkProxiesHTTPEnable as String: 1,
+            kCFNetworkProxiesHTTPProxy as String: host,
+            kCFNetworkProxiesHTTPPort as String: port,
+            kCFNetworkProxiesHTTPSEnable as String: 1,
+            kCFNetworkProxiesHTTPSProxy as String: host,
+            kCFNetworkProxiesHTTPSPort as String: port
+        ]
     }
 
     /// Normalizes a user-provided Base URL into an OpenAI-compatible `/chat/completions` endpoint.
@@ -88,7 +119,22 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
             timeout: configuration.timeoutSeconds
         )
 
-        let (data, response) = try await fetchData(for: request)
+        let (activeSession, ownsSession) = try makeRequestSession(
+            configuration: configuration,
+            freshConnection: false,
+            timeout: configuration.timeoutSeconds
+        )
+        defer {
+            if ownsSession {
+                activeSession.finishTasksAndInvalidate()
+            }
+        }
+
+        let (data, response) = try await fetchData(
+            for: request,
+            using: activeSession,
+            proxyURL: configuration.trimmedProxyURL
+        )
         try validateHTTPResponse(response: response, data: data)
 
         let content = try Self.extractMessageContent(from: data)
@@ -168,9 +214,23 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
                 return
             }
 
-            let delegate = SSEStreamDelegate(continuation: continuation)
-            let config = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
-            let streamSession = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
+            let delegate = SSEStreamDelegate(
+                continuation: continuation,
+                endpoint: endpoint,
+                proxyURL: configuration.trimmedProxyURL
+            )
+            let streamConfig: URLSessionConfiguration
+            do {
+                streamConfig = try buildSessionConfiguration(
+                    proxyURL: configuration.trimmedProxyURL,
+                    freshConnection: false,
+                    timeout: max(configuration.timeoutSeconds, 60)
+                )
+            } catch {
+                continuation.finish(throwing: error)
+                return
+            }
+            let streamSession = URLSession(configuration: streamConfig, delegate: delegate, delegateQueue: nil)
             let task = streamSession.dataTask(with: request)
             delegate.attach(session: streamSession, task: task)
 
@@ -195,22 +255,39 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
                 .init(role: "user", content: "Reply with OK")
             ],
             temperature: 0.0,
-            max_tokens: 12,
+            max_tokens: 16,
             stream: false
         )
 
+        let testTimeout: TimeInterval = 30
         let request = try buildURLRequest(
             url: endpoint,
             body: requestBody,
             apiKey: apiKey,
-            timeout: 20
+            timeout: testTimeout
         )
 
+        // Always use a fresh ephemeral session for connection tests to avoid stale pooled connections after VPN/Wi-Fi changes
+        let (activeSession, ownsSession) = try makeRequestSession(
+            configuration: configuration,
+            freshConnection: true,
+            timeout: testTimeout
+        )
+        defer {
+            if ownsSession {
+                activeSession.finishTasksAndInvalidate()
+            }
+        }
+
         let start = Date()
-        let (data, response) = try await fetchData(for: request)
+        let (data, response) = try await fetchData(
+            for: request,
+            using: activeSession,
+            proxyURL: configuration.trimmedProxyURL
+        )
         try validateHTTPResponse(response: response, data: data)
 
-        let content = try Self.extractMessageContent(from: data)
+        let content = try Self.extractMessageContent(from: data, allowReasoningFallback: true)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let latencyMs = max(1, Int(Date().timeIntervalSince(start) * 1000))
         let preview = content.isEmpty ? "OK" : String(content.prefix(40))
@@ -218,6 +295,51 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
     }
 
     // MARK: - Helpers
+    private func buildSessionConfiguration(
+        proxyURL: String?,
+        freshConnection: Bool,
+        timeout: TimeInterval
+    ) throws -> URLSessionConfiguration {
+        let proxyDict = try Self.proxyDictionary(from: proxyURL)
+        let existingProtocols = session.configuration.protocolClasses
+
+        let cfg: URLSessionConfiguration
+        if freshConnection {
+            cfg = .ephemeral
+            if let protocols = existingProtocols, !protocols.isEmpty {
+                cfg.protocolClasses = protocols
+            }
+            cfg.urlCache = nil
+            cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        } else {
+            cfg = (session.configuration.copy() as? URLSessionConfiguration) ?? .ephemeral
+        }
+
+        cfg.timeoutIntervalForRequest = timeout
+        cfg.timeoutIntervalForResource = max(timeout * 2, 60)
+        if let proxyDict = proxyDict {
+            cfg.connectionProxyDictionary = proxyDict
+        }
+        return cfg
+    }
+
+    private func makeRequestSession(
+        configuration: AIConfiguration,
+        freshConnection: Bool,
+        timeout: TimeInterval
+    ) throws -> (session: URLSession, ownsSession: Bool) {
+        let hasCustomProxy = (configuration.trimmedProxyURL != nil)
+        guard freshConnection || hasCustomProxy else {
+            return (session, false)
+        }
+        let cfg = try buildSessionConfiguration(
+            proxyURL: configuration.trimmedProxyURL,
+            freshConnection: freshConnection,
+            timeout: timeout
+        )
+        return (URLSession(configuration: cfg), true)
+    }
+
     private func validateAndBuildEndpoint(configuration: AIConfiguration, apiKey: String?) throws -> URL {
         guard !configuration.trimmedBaseURL.isEmpty, !configuration.trimmedModel.isEmpty else {
             throw AIError.missingConfiguration
@@ -240,7 +362,7 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
+        request.setValue(body.stream ? "text/event-stream" : "application/json", forHTTPHeaderField: "Accept")
         request.setValue("DiskLens", forHTTPHeaderField: "User-Agent")
 
         if let key = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
@@ -261,17 +383,22 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
         }
     }
 
-    private func fetchData(for request: URLRequest) async throws -> (Data, URLResponse) {
+    private func fetchData(
+        for request: URLRequest,
+        using activeSession: URLSession,
+        proxyURL: String?
+    ) async throws -> (Data, URLResponse) {
+        let endpoint = request.url
         let taskHolder = DataTaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let task = session.dataTask(with: request) { data, response, error in
+                let task = activeSession.dataTask(with: request) { data, response, error in
                     if let error = error {
                         let nsErr = error as NSError
                         if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
                             continuation.resume(throwing: AIError.cancelled)
                         } else {
-                            continuation.resume(throwing: AIError.networkError(error.localizedDescription))
+                            continuation.resume(throwing: Self.formatNetworkError(nsErr, endpoint: endpoint, proxyURL: proxyURL))
                         }
                         return
                     }
@@ -289,12 +416,37 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
         }
     }
 
+    public static func formatNetworkError(_ error: NSError, endpoint: URL?, proxyURL: String?) -> AIError {
+        let urlPart = endpoint.map { "请求地址：\($0.absoluteString)" } ?? ""
+        let proxyPart = proxyURL.map { "，代理：\($0)" } ?? "（未配置自定义代理，跟随系统网络）"
+
+        if error.domain == NSURLErrorDomain {
+            switch error.code {
+            case NSURLErrorTimedOut:
+                let hint = proxyURL == nil
+                    ? "请求超时（code -1001）。\(urlPart)\(proxyPart)。若处于公司内网或 VPN 环境，请在下方填写 HTTP 代理地址，或检查模型名称与服务端是否拥堵。"
+                    : "请求超时（code -1001）。\(urlPart)\(proxyPart)。请检查代理地址是否可达、或确认模型服务是否正常响应。"
+                return .networkError(hint)
+            case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
+                return .networkError("无法解析域名（code \(error.code)）。\(urlPart)\(proxyPart)。")
+            case NSURLErrorCannotConnectToHost:
+                return .networkError("无法连接到目标主机或代理服务器（code \(error.code)）。\(urlPart)\(proxyPart)。")
+            case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted:
+                return .networkError("TLS/SSL 握手失败（code \(error.code)）。\(urlPart)\(proxyPart)。")
+            default:
+                break
+            }
+        }
+        return .networkError("\(error.localizedDescription)（code \(error.code)）。\(urlPart)\(proxyPart)")
+    }
+
     // MARK: - Response Parsing
-    public static func extractMessageContent(from data: Data) throws -> String {
+    public static func extractMessageContent(from data: Data, allowReasoningFallback: Bool = false) throws -> String {
         struct ResponseDTO: Decodable {
             struct Choice: Decodable {
                 struct Message: Decodable {
                     let content: String?
+                    let reasoning_content: String?
                 }
                 let message: Message?
             }
@@ -308,11 +460,16 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
             throw AIError.decodingFailed("响应 JSON 结构不匹配")
         }
 
-        guard let content = decoded.choices?.first?.message?.content,
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw AIError.invalidResponse
+        if let content = decoded.choices?.first?.message?.content,
+           !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return content
         }
-        return content
+        if allowReasoningFallback,
+           let reasoning = decoded.choices?.first?.message?.reasoning_content,
+           !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return reasoning
+        }
+        throw AIError.invalidResponse
     }
 
     public static func extractErrorDetail(from data: Data) -> String {
@@ -514,6 +671,8 @@ private final class DataTaskBox: @unchecked Sendable {
 private final class SSEStreamDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let continuation: AsyncThrowingStream<String, Error>.Continuation
+    private let endpoint: URL
+    private let proxyURL: String?
     private weak var session: URLSession?
     private weak var task: URLSessionDataTask?
     private var lineBuffer = Data()
@@ -521,8 +680,14 @@ private final class SSEStreamDelegate: NSObject, URLSessionDataDelegate, @unchec
     private var httpStatusCode: Int = 200
     private var finished = false
 
-    init(continuation: AsyncThrowingStream<String, Error>.Continuation) {
+    init(
+        continuation: AsyncThrowingStream<String, Error>.Continuation,
+        endpoint: URL,
+        proxyURL: String?
+    ) {
         self.continuation = continuation
+        self.endpoint = endpoint
+        self.proxyURL = proxyURL
     }
 
     func attach(session: URLSession, task: URLSessionDataTask) {
@@ -605,7 +770,7 @@ private final class SSEStreamDelegate: NSObject, URLSessionDataDelegate, @unchec
             if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
                 finishStream(with: AIError.cancelled)
             } else {
-                finishStream(with: AIError.networkError(error.localizedDescription))
+                finishStream(with: OpenAICompatibleClient.formatNetworkError(nsErr, endpoint: endpoint, proxyURL: proxyURL))
             }
             return
         }
