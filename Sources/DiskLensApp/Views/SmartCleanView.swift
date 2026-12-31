@@ -142,21 +142,39 @@ struct SmartCleanView: View {
     private func advancedDeveloperCard(items: [CleanCandidate]) -> some View {
         let total = items.reduce(Int64(0)) { $0 + $1.sizeBytes }
         return VStack(alignment: .leading, spacing: 8) {
-            Button(action: { viewModel.showAdvancedDeveloperClean.toggle() }) {
-                HStack {
-                    Text(CleanCategoryID.advancedDeveloper.title)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(NativeTheme.primaryText)
-                    Text("发现 \(ByteFormatting.format(total))")
-                        .font(NativeTheme.monospacedDigit(size: 11.5))
-                        .foregroundColor(NativeTheme.secondaryText)
-                    Spacer()
-                    Image(systemName: viewModel.showAdvancedDeveloperClean ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(NativeTheme.tertiaryText)
+            HStack(spacing: 8) {
+                Button(action: { viewModel.showAdvancedDeveloperClean.toggle() }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: viewModel.showAdvancedDeveloperClean ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(NativeTheme.tertiaryText)
+                            .frame(width: 12)
+                        Text(CleanCategoryID.advancedDeveloper.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(NativeTheme.primaryText)
+                        Text("发现 \(ByteFormatting.format(total))")
+                            .font(NativeTheme.monospacedDigit(size: 11.5))
+                            .foregroundColor(NativeTheme.secondaryText)
+                    }
                 }
+                .buttonStyle(PlainButtonStyle())
+
+                Spacer()
+
+                Button(action: {
+                    viewModel.selectedTab = .developerClean
+                    if viewModel.developerScanResult == nil && !viewModel.isScanningDeveloper {
+                        viewModel.startDeveloperScan()
+                    }
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "terminal")
+                            .font(.system(size: 11))
+                        Text("前往开发者清理 →")
+                    }
+                }
+                .buttonStyle(SecondaryButtonStyle())
             }
-            .buttonStyle(PlainButtonStyle())
 
             if viewModel.showAdvancedDeveloperClean {
                 GlassDivider()

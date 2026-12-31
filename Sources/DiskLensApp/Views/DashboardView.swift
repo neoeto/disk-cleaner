@@ -15,45 +15,64 @@ struct DashboardView: View {
                     volumeCard(volume)
                 }
 
-                // Quick Actions
-                HStack(spacing: 10) {
-                    quickActionCard(
-                        icon: "chart.pie",
-                        iconColor: NativeTheme.accent,
-                        iconBg: NativeTheme.accentSoft,
-                        title: "扫描磁盘空间",
-                        subtitle: "通过旭日图与矩形树图双视角定位大体积文件夹。",
-                        buttonTitle: "开始扫描",
-                        isPrimary: true
-                    ) {
-                        let url = viewModel.primaryVolume?.mountURL ?? viewModel.selectedScanURL
-                        viewModel.startScan(url: url)
+                // Quick Actions (2x2 grid, macOS 11 compatible)
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        quickActionCard(
+                            icon: "chart.pie",
+                            iconColor: NativeTheme.accent,
+                            iconBg: NativeTheme.accentSoft,
+                            title: "扫描磁盘空间",
+                            subtitle: "通过旭日图与矩形树图双视角定位大体积文件夹。",
+                            buttonTitle: "开始扫描",
+                            isPrimary: true
+                        ) {
+                            let url = viewModel.primaryVolume?.mountURL ?? viewModel.selectedScanURL
+                            viewModel.startScan(url: url)
+                        }
+
+                        quickActionCard(
+                            icon: "sparkles",
+                            iconColor: NativeTheme.safeGreen,
+                            iconBg: NativeTheme.safeGreenBg,
+                            title: "智能清理扫描",
+                            subtitle: "自动发现浏览器缓存、系统日志与过期安装包，安全可撤回。",
+                            buttonTitle: "扫描垃圾",
+                            isPrimary: false
+                        ) {
+                            viewModel.selectedTab = .smartClean
+                            viewModel.scanJunk()
+                        }
                     }
 
-                    quickActionCard(
-                        icon: "sparkles",
-                        iconColor: NativeTheme.safeGreen,
-                        iconBg: NativeTheme.safeGreenBg,
-                        title: "智能清理扫描",
-                        subtitle: "自动发现浏览器缓存、系统日志与过期安装包，安全可撤回。",
-                        buttonTitle: "扫描垃圾",
-                        isPrimary: false
-                    ) {
-                        viewModel.selectedTab = .smartClean
-                        viewModel.scanJunk()
-                    }
+                    HStack(spacing: 10) {
+                        quickActionCard(
+                            icon: "terminal",
+                            iconColor: Color(red: 0.49, green: 0.36, blue: 0.96),
+                            iconBg: Color(red: 0.49, green: 0.36, blue: 0.96).opacity(0.15),
+                            title: "开发者清理模式",
+                            subtitle: "精细管理 Xcode、包管理器缓存、休眠代码库构建产物与本地 AI 模型。",
+                            buttonTitle: "进入开发者清理",
+                            isPrimary: false
+                        ) {
+                            viewModel.selectedTab = .developerClean
+                            if viewModel.developerScanResult == nil && !viewModel.isScanningDeveloper {
+                                viewModel.startDeveloperScan()
+                            }
+                        }
 
-                    quickActionCard(
-                        icon: "square.grid.2x2",
-                        iconColor: NativeTheme.warnAmber,
-                        iconBg: NativeTheme.warnAmberBg,
-                        title: "应用卸载与残留",
-                        subtitle: "统计应用真实总占盘，清理已移除应用的孤儿残留文件。",
-                        buttonTitle: "扫描应用",
-                        isPrimary: false
-                    ) {
-                        viewModel.selectedTab = .apps
-                        viewModel.scanApps()
+                        quickActionCard(
+                            icon: "square.grid.2x2",
+                            iconColor: NativeTheme.warnAmber,
+                            iconBg: NativeTheme.warnAmberBg,
+                            title: "应用卸载与残留",
+                            subtitle: "统计应用真实总占盘，清理已移除应用的孤儿残留文件。",
+                            buttonTitle: "扫描应用",
+                            isPrimary: false
+                        ) {
+                            viewModel.selectedTab = .apps
+                            viewModel.scanApps()
+                        }
                     }
                 }
 

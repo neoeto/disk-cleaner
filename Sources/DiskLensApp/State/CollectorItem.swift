@@ -4,6 +4,7 @@ import Foundation
 enum CollectorSource: String, CaseIterable, Hashable, Identifiable {
     case spaceAnalyzer
     case smartClean
+    case developerClean
     case largeFiles
     case duplicates
     case apps
@@ -16,6 +17,7 @@ enum CollectorSource: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .spaceAnalyzer: return "空间分析"
         case .smartClean: return "智能清理"
+        case .developerClean: return "开发者清理"
         case .largeFiles: return "大文件"
         case .duplicates: return "重复文件"
         case .apps: return "应用管理"
@@ -28,6 +30,7 @@ enum CollectorSource: String, CaseIterable, Hashable, Identifiable {
         switch aiContextSource {
         case .spaceAnalyzer: self = .spaceAnalyzer
         case .smartClean: self = .smartClean
+        case .developerClean: self = .developerClean
         case .largeFiles: self = .largeFiles
         case .duplicates: self = .duplicates
         case .installedApp: self = .apps

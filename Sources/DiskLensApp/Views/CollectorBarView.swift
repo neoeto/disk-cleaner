@@ -87,7 +87,7 @@ struct CollectorBarView: View {
                     Text("待清理篮子为空")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(NativeTheme.primaryText)
-                    Text("在空间分析、智能清理、重复文件或应用管理中勾选项目，默认先移至废纸篓")
+                    Text("在空间分析、智能清理、开发者清理、重复文件或应用管理中勾选项目，默认先移至废纸篓")
                         .font(.system(size: 11))
                         .foregroundColor(NativeTheme.tertiaryText)
                 } else {

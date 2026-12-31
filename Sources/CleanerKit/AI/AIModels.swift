@@ -105,6 +105,7 @@ public struct AIConfiguration: Codable, Equatable, Sendable {
 public enum AIContextSource: String, Codable, Sendable {
     case spaceAnalyzer
     case smartClean
+    case developerClean
     case largeFiles
     case duplicates
     case installedApp
@@ -115,6 +116,7 @@ public enum AIContextSource: String, Codable, Sendable {
         switch self {
         case .spaceAnalyzer: return "空间分析"
         case .smartClean: return "智能清理"
+        case .developerClean: return "开发者清理"
         case .largeFiles: return "大文件与旧文件"
         case .duplicates: return "重复文件"
         case .installedApp: return "已安装应用"

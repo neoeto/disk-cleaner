@@ -167,6 +167,168 @@ public struct LocalDirectoryKnowledgeBase: Sendable {
             )
         }
 
+        if lowerPath.hasPrefix("~/library/developer/xcode/userdata/previews") {
+            return makeAnalysis(
+                summary: "Xcode SwiftUI Previews 实时预览模拟器缓存目录，可安全清理。",
+                purpose: "保存 Xcode Canvas 渲染 SwiftUI 实时预览时创建的独立模拟器设备快照与临时编译产物，体积经常增长到数十 GB。",
+                belongsTo: "Apple Xcode / SwiftUI Previews",
+                recommendation: .safeToDelete,
+                deletionImpact: "不影响项目源码与常规模拟器；下次打开 SwiftUI Canvas 预览时会自动按需重建。",
+                precautions: ["建议先关闭 Xcode 或暂停 Canvas 预览。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/library/caches/org.swift.swiftpm") || lowerPath.hasPrefix("~/library/org.swift.swiftpm") {
+            return makeAnalysis(
+                summary: "Swift Package Manager 全局依赖缓存目录，可安全清理。",
+                purpose: "缓存 SwiftPM 拉取的 Git 仓库镜像、依赖包归档与解析元数据。",
+                belongsTo: "Swift Package Manager",
+                recommendation: .safeToDelete,
+                deletionImpact: "不会影响现有项目源码；下次重新解析 Swift 包依赖时会自动联网拉取。",
+                precautions: ["避免在 Xcode 正在 Resolve Package Dependencies 时清理。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/library/caches/cocoapods") {
+            return makeAnalysis(
+                summary: "CocoaPods 全局依赖包下载缓存，可安全清理。",
+                purpose: "缓存通过 pod install 下载的 iOS/macOS 第三方库归档文件。",
+                belongsTo: "CocoaPods",
+                recommendation: .safeToDelete,
+                deletionImpact: "不影响已安装 Pods 的项目；下次安装未缓存的 Pod 时会自动重新下载。",
+                precautions: ["也可在终端使用 `pod cache clean --all` 清理。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/library/caches/uv") || lowerPath.hasPrefix("~/.cache/uv") {
+            return makeAnalysis(
+                summary: "Python uv 包管理器全局缓存目录，可安全清理。",
+                purpose: "存放 uv 下载与解压的 Python wheel 包缓存，供多个项目通过硬链接快速复用。",
+                belongsTo: "Python / uv",
+                recommendation: .safeToDelete,
+                deletionImpact: "不影响已创建的虚拟环境；下次安装依赖时需要重新下载所需 wheel 包。",
+                precautions: ["也可运行 `uv cache clean` 或 `uv cache prune` 进行规范清理。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/.bun/install/cache") {
+            return makeAnalysis(
+                summary: "Bun 包管理器下载缓存目录，可安全清理。",
+                purpose: "缓存通过 `bun install` 下载的 npm 生态依赖包。",
+                belongsTo: "Bun",
+                recommendation: .safeToDelete,
+                deletionImpact: "不影响现有项目运行；下次安装新依赖时会自动重新拉取。",
+                precautions: ["也可执行 `bun pm cache rm` 清理。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/.orbstack") || lowerPath.hasPrefix("~/.colima") {
+            let tool = lowerPath.hasPrefix("~/.orbstack") ? "OrbStack" : "Colima"
+            return makeAnalysis(
+                summary: "\(tool) 容器与轻量 Linux 虚拟机数据目录，请勿直接删除。",
+                purpose: "保存 \(tool) 的全部容器镜像、虚拟磁盘、Linux 机器文件系统与持久化数据卷。",
+                belongsTo: tool,
+                recommendation: .cautionReview,
+                deletionImpact: "直接删除会导致所有本地容器、镜像与虚拟机数据全部丢失，且运行中删除可能损坏镜像。",
+                precautions: ["请勿直接移至废纸篓。", "清理前确认容器内无未备份的数据库或配置。"],
+                suggestedAlternative: "建议在终端运行 `docker system prune -a` 或 `docker builder prune` 安全回收无用层。"
+            )
+        }
+
+        if lowerPath.hasPrefix("~/.cache/huggingface") {
+            return makeAnalysis(
+                summary: "HuggingFace Hub 本地模型与数据集缓存目录。",
+                purpose: "保存通过 transformers / diffusers / huggingface_hub 拉取的模型权重快照与分词器文件。",
+                belongsTo: "HuggingFace Hub",
+                recommendation: .cautionReview,
+                deletionImpact: "删除单个模型目录仅影响该模型，后续再次使用时会自动从 HuggingFace 重新下载（体积较大需耗时）。",
+                precautions: ["可优先删除已不再使用的旧版本或实验性大模型目录。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/.cache/lm-studio") || lowerPath.hasPrefix("~/.lmstudio") {
+            return makeAnalysis(
+                summary: "LM Studio 本地大模型 GGUF/MLX 权重目录。",
+                purpose: "存放通过 LM Studio 下载的本地推理模型文件，单个模型常占用数 GB 至数十 GB。",
+                belongsTo: "LM Studio",
+                recommendation: .cautionReview,
+                deletionImpact: "删除后对应模型将从 LM Studio 中移除，需要时可重新下载。",
+                precautions: ["建议关闭正在加载该模型的 LM Studio 进程后再清理。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/library/caches/jetbrains") {
+            return makeAnalysis(
+                summary: "JetBrains IDE（IntelliJ / WebStorm / PyCharm 等）索引与运行缓存，可安全清理。",
+                purpose: "存放代码索引、AST 缓存与历史版本 IDE 遗留缓存，不保存项目代码或 IDE 配置。",
+                belongsTo: "JetBrains IDEs",
+                recommendation: .safeToDelete,
+                deletionImpact: "删除旧版本 IDE 缓存无任何影响；删除当前版本缓存后下次打开项目会自动重新建立索引。",
+                precautions: ["清理当前使用的 IDE 缓存前请先退出对应 IDE。"]
+            )
+        }
+
+        if lowerPath.hasPrefix("~/library/application support/code/cache")
+            || lowerPath.hasPrefix("~/library/application support/code/cacheddata")
+            || lowerPath.hasPrefix("~/library/application support/code/cachedextensionvsixs")
+            || lowerPath.hasPrefix("~/library/application support/cursor/cache")
+            || lowerPath.hasPrefix("~/library/application support/cursor/cacheddata")
+            || lowerPath.hasPrefix("~/library/application support/cursor/cachedextensionvsixs") {
+            let editor = lowerPath.contains("/cursor/") ? "Cursor" : "VS Code"
+            return makeAnalysis(
+                summary: "\(editor) 编辑器临时运行与扩展安装包缓存，可安全清理。",
+                purpose: "保存 \(editor) 的 Electron 网页缓存、V8 字节码缓存或历史插件 .vsix 安装归档。",
+                belongsTo: editor,
+                recommendation: .safeToDelete,
+                deletionImpact: "不会影响用户设置、快捷键、工作区状态或已安装的扩展插件。",
+                precautions: ["建议先退出 \(editor) 再执行清理。"]
+            )
+        }
+
+        if lowerName == ".build" && context.isDirectory {
+            return makeAnalysis(
+                summary: "Swift Package Manager 项目构建产物目录，可安全清理。",
+                purpose: "存放 `swift build` / `swift test` 生成的中间目标文件、依赖检出与可执行产物。",
+                belongsTo: "Swift Package Manager",
+                recommendation: .safeToDelete,
+                deletionImpact: "不影响源码与 Package.swift；下次执行 `swift build` 会自动重新拉取与编译。",
+                precautions: ["长期未开发的 Swift 项目清理此目录可快速释放空间。"]
+            )
+        }
+
+        if lowerName == "target" && context.isDirectory {
+            return makeAnalysis(
+                summary: "Rust (Cargo) 或 Java (Maven) 项目构建输出目录。",
+                purpose: "存放增量编译中间产物、依赖编译结果与最终构建二进制文件（Rust debug 构建尤为占空间）。",
+                belongsTo: "Rust Cargo / Apache Maven",
+                recommendation: .safeToDelete,
+                deletionImpact: "不会损失任何项目源代码；下次执行 `cargo build` 或 `mvn compile` 时会重新编译生成。",
+                precautions: ["请确认父目录包含 `Cargo.toml` 或 `pom.xml` 再删除。"]
+            )
+        }
+
+        if lowerName == "pods" && context.isDirectory {
+            return makeAnalysis(
+                summary: "CocoaPods 项目第三方依赖安装目录，可按需清理并重建。",
+                purpose: "存放由 `pod install` 安装的第三方开源库源码与编译配置。",
+                belongsTo: "CocoaPods",
+                recommendation: .safeToDelete,
+                deletionImpact: "不影响业务代码与 Podfile/Podfile.lock；恢复时在项目目录运行 `pod install` 即可。",
+                precautions: ["仅建议清理已归档或长期未维护项目的 Pods 目录。"]
+            )
+        }
+
+        if (lowerName == "__pycache__" || lowerName == ".next" || lowerName == ".nuxt") && context.isDirectory {
+            return makeAnalysis(
+                summary: "开发框架或解释器自动生成的构建/字节码缓存目录，可安全清理。",
+                purpose: "保存编译缓存、静态页面预渲染产物或 Python `.pyc` 字节码文件以加速本地启动。",
+                belongsTo: lowerName == "__pycache__" ? "Python" : "Next.js / Nuxt",
+                recommendation: .safeToDelete,
+                deletionImpact: "无副作用，下次运行项目或执行构建时会自动重新生成。",
+                precautions: ["无需额外准备，避开正在进行的本地构建即可。"]
+            )
+        }
+
         if lowerName == ".git" && context.isDirectory {
             return makeAnalysis(
                 summary: "Git 版本控制核心仓库数据，强烈建议保留。",

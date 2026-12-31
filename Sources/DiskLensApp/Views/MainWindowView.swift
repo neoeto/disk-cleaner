@@ -237,6 +237,8 @@ struct MainWindowView: View {
             SpaceAnalyzerView(viewModel: viewModel)
         case .smartClean:
             SmartCleanView(viewModel: viewModel)
+        case .developerClean:
+            DeveloperCleanView(viewModel: viewModel)
         case .largeFiles:
             LargeFilesView(viewModel: viewModel)
         case .duplicates:

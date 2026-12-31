@@ -7,6 +7,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case overview
     case analyzer
     case smartClean
+    case developerClean
     case largeFiles
     case duplicates
     case apps
@@ -19,6 +20,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .overview: return "概览"
         case .analyzer: return "空间分析"
         case .smartClean: return "智能清理"
+        case .developerClean: return "开发者清理"
         case .largeFiles: return "大文件与旧文件"
         case .duplicates: return "重复文件"
         case .apps: return "应用与残留"
@@ -31,10 +33,59 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .overview: return "internaldrive"
         case .analyzer: return "chart.pie"
         case .smartClean: return "sparkles"
+        case .developerClean: return "terminal"
         case .largeFiles: return "doc.text.magnifyingglass"
         case .duplicates: return "doc.on.doc"
         case .apps: return "square.grid.2x2"
         case .history: return "clock"
+        }
+    }
+}
+
+enum DeveloperFilterTab: String, CaseIterable, Identifiable {
+    case all
+    case appleXcode
+    case packageAndIDE
+    case projectArtifacts
+    case containersAndAI
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .appleXcode: return "Apple / Xcode"
+        case .packageAndIDE: return "包管理与 IDE"
+        case .projectArtifacts: return "项目构建产物"
+        case .containersAndAI: return "容器与 AI 模型"
+        }
+    }
+
+    var category: DeveloperCleanCategory? {
+        switch self {
+        case .all: return nil
+        case .appleXcode: return .appleXcode
+        case .packageAndIDE: return .packageAndIDE
+        case .projectArtifacts: return .projectArtifacts
+        case .containersAndAI: return .containersAndAI
+        }
+    }
+}
+
+enum ProjectDormancyFilter: Int, CaseIterable, Identifiable {
+    case all = 0
+    case days14 = 14
+    case days30 = 30
+    case days90 = 90
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: return "全部项目"
+        case .days14: return "> 14 天未动"
+        case .days30: return "> 30 天未动"
+        case .days90: return "> 90 天未动"
         }
     }
 }
@@ -128,6 +179,11 @@ final class UpdateProgressStore: ObservableObject {
 }
 
 @MainActor
+final class DeveloperScanProgressStore: ObservableObject {
+    @Published var progress: DeveloperScanProgress?
+}
+
+@MainActor
 final class AppViewModel: ObservableObject {
     // High-frequency live state isolated from root view model to avoid full-tree / top-bar invalidations
     let scanProgressStore = ScanProgressStore()
@@ -135,6 +191,7 @@ final class AppViewModel: ObservableObject {
     let deletionProgressStore = DeletionProgressStore()
     let hoverStateStore = HoverStateStore()
     let updateProgressStore = UpdateProgressStore()
+    let developerProgressStore = DeveloperScanProgressStore()
     let aiAdvisor = AIAdvisorViewModel()
 
     @Published var selectedTab: SidebarTab = .overview
@@ -154,6 +211,25 @@ final class AppViewModel: ObservableObject {
     @Published var isScanningJunk: Bool = false
     @Published var junkCandidates: [CleanCandidate] = []
     @Published var showAdvancedDeveloperClean: Bool = false
+
+    // Developer Clean state
+    @Published var isScanningDeveloper: Bool = false
+    @Published var developerScanResult: DeveloperScanResult?
+    @Published var developerError: String?
+    @Published var developerFilterTab: DeveloperFilterTab = .all
+    @Published var developerSearchQuery: String = ""
+    @Published var developerDormancyFilter: ProjectDormancyFilter = .all
+    @Published var developerToolchainFilter: String? = nil
+    @Published var developerWorkspaceRoots: [URL] = [] {
+        didSet {
+            guard !isInitializingWorkspaceRoots else { return }
+            let paths = developerWorkspaceRoots.map { $0.standardizedFileURL.path }
+            UserDefaults.standard.set(paths, forKey: Self.developerWorkspaceRootsKey)
+        }
+    }
+    @Published var runningCLICommandID: DeveloperCLICommandID?
+    @Published var cliCommandResults: [DeveloperCLICommandID: DeveloperCLIRunResult] = [:]
+    @Published var cliCommandErrors: [DeveloperCLICommandID: String] = [:]
 
     // Large files state
     @Published var largeFileFilter: LargeFileFilter = .all
@@ -236,11 +312,14 @@ final class AppViewModel: ObservableObject {
     private static let glassTransparencyKey = "DiskLens.glassTransparencyPercent"
     private static let glassBackdropPresetKey = "DiskLens.glassBackdropPreset"
     private static let glassBackdropSeedKey = "DiskLens.glassBackdropSeed"
+    private static let developerWorkspaceRootsKey = "DiskLens.developerWorkspaceRoots"
 
     private let volumeService = VolumeService()
     private let permissionService = PermissionService()
     private let scanner = FastScanner()
     private let junkScanner = JunkRuleScanner()
+    private let developerScanner = DeveloperCleanScanner()
+    private let developerCLIRunner = DeveloperCLIRunner()
     private let appInventoryScanner = AppInventoryScanner()
     private let duplicateFinder = DuplicateFinder()
     private let updateService = UpdateService(owner: "neoeto", repo: "disk-cleaner")
@@ -251,6 +330,8 @@ final class AppViewModel: ObservableObject {
     private var activeCancellation: ScanCancellationToken?
     private var duplicateCancellation: ScanCancellationToken?
     private var deletionCancellation: ScanCancellationToken?
+    private var developerCancellation: ScanCancellationToken?
+    private var isInitializingWorkspaceRoots = false
 
     init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -291,6 +372,16 @@ final class AppViewModel: ObservableObject {
         }
         let savedSeed = UserDefaults.standard.integer(forKey: Self.glassBackdropSeedKey)
         self.glassBackdropSeed = savedSeed > 0 ? savedSeed : 42
+
+        self.isInitializingWorkspaceRoots = true
+        if let savedPaths = UserDefaults.standard.stringArray(forKey: Self.developerWorkspaceRootsKey) {
+            self.developerWorkspaceRoots = DeveloperCleanScanner.deduplicateWorkspaceRoots(
+                savedPaths.map { URL(fileURLWithPath: $0) }
+            )
+        } else {
+            self.developerWorkspaceRoots = DeveloperCleanScanner.defaultWorkspaceRoots(homeDirectoryURL: home)
+        }
+        self.isInitializingWorkspaceRoots = false
 
         refreshVolumes()
         checkPermissions()
@@ -636,6 +727,32 @@ final class AppViewModel: ObservableObject {
         aiAdvisor.inspect(target: target)
     }
 
+    func inspectWithAI(devItem: DeveloperCleanItem) {
+        var hints: [String] = [
+            "开发者清理分类：\(devItem.category.title)",
+            "工具链：\(devItem.toolchainTag)",
+            "重建说明：\(devItem.rebuildHint)"
+        ]
+        if let days = devItem.inactiveDays {
+            hints.append("最近活跃：\(days) 天前")
+        }
+        if let cmd = devItem.recommendedCommand {
+            hints.append("推荐命令：\(cmd.displayCommand)")
+        }
+        let target = aiAdvisor.buildTarget(
+            url: devItem.url,
+            collectorID: "dev:\(devItem.id)",
+            displayName: devItem.title,
+            subtitle: devItem.subtitle,
+            sizeBytes: devItem.sizeBytes,
+            deleteContentsOnly: devItem.deleteContentsOnly,
+            source: .developerClean,
+            inferredAppName: devItem.toolchainTag,
+            extraHint: hints.joined(separator: "；")
+        )
+        aiAdvisor.inspect(target: target)
+    }
+
     func inspectWithAI(duplicate: DuplicateFileEntry) {
         let target = aiAdvisor.buildTarget(
             url: duplicate.url,
@@ -774,6 +891,246 @@ final class AppViewModel: ObservableObject {
                     deleteContentsOnly: candidate.deleteContentsOnly,
                     source: .smartClean
                 ))
+            }
+        }
+    }
+
+    // MARK: - Developer Clean
+    func startDeveloperScan() {
+        developerCancellation?.cancel()
+        let token = ScanCancellationToken()
+        developerCancellation = token
+
+        isScanningDeveloper = true
+        developerError = nil
+        developerProgressStore.progress = DeveloperScanProgress(
+            phase: "正在准备开发者清理扫描...",
+            currentPath: "",
+            discoveredCount: 0,
+            discoveredBytes: 0
+        )
+
+        let roots = developerWorkspaceRoots
+        Task {
+            do {
+                let result = try await developerScanner.scanAll(
+                    workspaceRoots: roots,
+                    cancellation: token
+                ) { progress in
+                    Task { @MainActor in
+                        guard self.isScanningDeveloper else { return }
+                        self.developerProgressStore.progress = progress
+                    }
+                }
+                self.developerScanResult = result
+                self.isScanningDeveloper = false
+                self.developerCancellation = nil
+            } catch is CancellationError {
+                self.isScanningDeveloper = false
+                self.developerCancellation = nil
+            } catch FastScannerError.cancelled {
+                self.isScanningDeveloper = false
+                self.developerCancellation = nil
+            } catch {
+                self.developerError = error.localizedDescription
+                self.isScanningDeveloper = false
+                self.developerCancellation = nil
+            }
+        }
+    }
+
+    func cancelDeveloperScan() {
+        developerCancellation?.cancel()
+        isScanningDeveloper = false
+    }
+
+    func addDeveloperWorkspaceRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "添加代码目录"
+        panel.message = "选择存放代码仓库的文件夹，DiskLens 将仅扫描其中的依赖与构建产物（自动保护源码与 .git）"
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            let combined = developerWorkspaceRoots + panel.urls
+            developerWorkspaceRoots = DeveloperCleanScanner.deduplicateWorkspaceRoots(combined)
+            startDeveloperScan()
+        }
+    }
+
+    func removeDeveloperWorkspaceRoot(_ url: URL) {
+        let targetPath = url.standardizedFileURL.path
+        developerWorkspaceRoots.removeAll { $0.standardizedFileURL.path == targetPath }
+        if developerScanResult != nil {
+            startDeveloperScan()
+        }
+    }
+
+    func resetDeveloperWorkspaceRootsToDefault() {
+        developerWorkspaceRoots = DeveloperCleanScanner.defaultWorkspaceRoots()
+        startDeveloperScan()
+    }
+
+    func filteredDeveloperGroups() -> [DeveloperCleanGroup] {
+        guard let result = developerScanResult else { return [] }
+        let query = developerSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let categoryFiltered: [DeveloperCleanGroup]
+        if let targetCategory = developerFilterTab.category {
+            guard targetCategory != .projectArtifacts else { return [] }
+            categoryFiltered = result.groups.filter { $0.category == targetCategory }
+        } else {
+            categoryFiltered = result.groups
+        }
+
+        guard !query.isEmpty else { return categoryFiltered }
+
+        return categoryFiltered.compactMap { group in
+            let groupMatches = group.title.lowercased().contains(query)
+                || group.toolchainTag.lowercased().contains(query)
+                || group.description.lowercased().contains(query)
+            if groupMatches {
+                return group
+            }
+            let matchingItems = group.items.filter { item in
+                item.title.lowercased().contains(query)
+                    || item.subtitle.lowercased().contains(query)
+                    || item.toolchainTag.lowercased().contains(query)
+            }
+            guard !matchingItems.isEmpty else { return nil }
+            return DeveloperCleanGroup(
+                id: group.id,
+                category: group.category,
+                title: group.title,
+                description: group.description,
+                toolchainTag: group.toolchainTag,
+                items: matchingItems,
+                recommendedCommand: group.recommendedCommand
+            )
+        }
+    }
+
+    func availableProjectToolchains() -> [String] {
+        guard let artifacts = developerScanResult?.projectArtifacts else { return [] }
+        return Array(Set(artifacts.map { $0.toolchainTag })).sorted()
+    }
+
+    func filteredProjectArtifacts() -> [DeveloperCleanItem] {
+        guard let artifacts = developerScanResult?.projectArtifacts else { return [] }
+        let query = developerSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let minDays = developerDormancyFilter.rawValue
+
+        return artifacts.filter { item in
+            if minDays > 0 {
+                guard let days = item.inactiveDays, days >= minDays else { return false }
+            }
+            if let tag = developerToolchainFilter, !tag.isEmpty, item.toolchainTag != tag {
+                return false
+            }
+            if !query.isEmpty {
+                let matches = item.title.lowercased().contains(query)
+                    || item.subtitle.lowercased().contains(query)
+                    || item.toolchainTag.lowercased().contains(query)
+                    || (item.projectName?.lowercased().contains(query) ?? false)
+                if !matches { return false }
+            }
+            return true
+        }
+    }
+
+    func isCollected(devItem: DeveloperCleanItem) -> Bool {
+        let itemID = "dev:\(devItem.id)"
+        if collectedIDs.contains(itemID) { return true }
+        let targetPath = devItem.url.standardizedFileURL.path
+        return collectorItems.contains { $0.url.standardizedFileURL.path == targetPath }
+    }
+
+    func toggleCollector(devItem: DeveloperCleanItem) {
+        guard devItem.canAddToCollector, devItem.riskLevel != .protected else { return }
+        let itemID = "dev:\(devItem.id)"
+        let targetPath = devItem.url.standardizedFileURL.path
+        if let idx = collectorItems.firstIndex(where: {
+            $0.id == itemID || $0.url.standardizedFileURL.path == targetPath
+        }) {
+            collectorItems.remove(at: idx)
+        } else {
+            collectorItems.append(CollectorItem(
+                id: itemID,
+                displayName: devItem.title,
+                subtitle: devItem.subtitle,
+                url: devItem.url,
+                sizeBytes: devItem.sizeBytes,
+                riskLevel: devItem.riskLevel,
+                deleteContentsOnly: devItem.deleteContentsOnly,
+                source: .developerClean
+            ))
+        }
+    }
+
+    func selectAllSafeDeveloperItems() {
+        guard let result = developerScanResult else { return }
+        let safeItems = result.groups.flatMap { $0.items }.filter {
+            $0.riskLevel == .safe && $0.canAddToCollector
+        }
+        appendDeveloperItemsToCollector(safeItems)
+    }
+
+    func selectAllSafeInGroup(_ group: DeveloperCleanGroup) {
+        let safeItems = group.items.filter { $0.riskLevel == .safe && $0.canAddToCollector }
+        appendDeveloperItemsToCollector(safeItems)
+    }
+
+    func selectFilteredProjectArtifacts() {
+        let items = filteredProjectArtifacts().filter { $0.canAddToCollector && $0.riskLevel != .protected }
+        appendDeveloperItemsToCollector(items)
+    }
+
+    private func appendDeveloperItemsToCollector(_ items: [DeveloperCleanItem]) {
+        for item in items {
+            let itemID = "dev:\(item.id)"
+            let targetPath = item.url.standardizedFileURL.path
+            if !collectorItems.contains(where: { $0.id == itemID || $0.url.standardizedFileURL.path == targetPath }) {
+                collectorItems.append(CollectorItem(
+                    id: itemID,
+                    displayName: item.title,
+                    subtitle: item.subtitle,
+                    url: item.url,
+                    sizeBytes: item.sizeBytes,
+                    riskLevel: item.riskLevel,
+                    deleteContentsOnly: item.deleteContentsOnly,
+                    source: .developerClean
+                ))
+            }
+        }
+    }
+
+    func copyDeveloperCommand(_ command: DeveloperCLICommand) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(command.displayCommand, forType: .string)
+        lastCleanBanner = "已复制命令到剪贴板：\(command.displayCommand)"
+    }
+
+    func runSafeDeveloperCommand(_ command: DeveloperCLICommand) {
+        guard let commandID = command.executableID, runningCLICommandID == nil else { return }
+        runningCLICommandID = commandID
+        cliCommandErrors[commandID] = nil
+
+        Task {
+            do {
+                let result = try await developerCLIRunner.run(commandID: commandID)
+                self.runningCLICommandID = nil
+                self.cliCommandResults[commandID] = result
+                if result.succeeded {
+                    self.lastCleanBanner = "命令已执行：\(result.displayCommand)"
+                    self.refreshVolumes()
+                    self.startDeveloperScan()
+                } else {
+                    self.cliCommandErrors[commandID] = "命令返回退出码 \(result.exitCode)"
+                }
+            } catch {
+                self.runningCLICommandID = nil
+                self.cliCommandErrors[commandID] = error.localizedDescription
             }
         }
     }
@@ -1252,12 +1609,18 @@ final class AppViewModel: ObservableObject {
                     self.refreshVolumes()
                 }
 
-                // 5. Refresh Smart Clean & Apps inventories when populated or active
+                // 5. Refresh Smart Clean, Developer Clean & Apps inventories when populated or active
                 let hadAppOrOrphan = itemsToDelete.contains {
                     $0.id.hasPrefix("app:") || $0.id.hasPrefix("appitem:") || $0.id.hasPrefix("orphan:")
                 }
+                let hadDevItem = itemsToDelete.contains {
+                    $0.source == .developerClean || $0.id.hasPrefix("dev:")
+                }
                 if self.selectedTab == .smartClean || !self.junkCandidates.isEmpty {
                     self.scanJunk()
+                }
+                if self.selectedTab == .developerClean || hadDevItem || self.developerScanResult != nil {
+                    self.startDeveloperScan()
                 }
                 if self.selectedTab == .apps || hadAppOrOrphan || (!self.installedApps.isEmpty && !succeededPathSet.isEmpty) {
                     self.scanApps()

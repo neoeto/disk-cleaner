@@ -89,7 +89,12 @@ public struct PathSafetyGuard: Sendable {
         self.safeCachePrefixes = [
             resolvedHome + "/Library/Caches/",
             resolvedHome + "/Library/Logs/",
-            resolvedHome + "/Library/Developer/Xcode/DerivedData/"
+            resolvedHome + "/Library/Developer/Xcode/DerivedData/",
+            resolvedHome + "/Library/Developer/CoreSimulator/Caches/",
+            resolvedHome + "/Library/Developer/Xcode/UserData/Previews/",
+            resolvedHome + "/.npm/_cacache/",
+            resolvedHome + "/.cargo/registry/cache/",
+            resolvedHome + "/.gradle/caches/"
         ]
     }
 
