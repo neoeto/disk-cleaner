@@ -28,14 +28,20 @@ struct SmartCleanView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewModel.junkCandidates.isEmpty {
-                VStack(spacing: 10) {
+                VStack(spacing: 12) {
                     Spacer()
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundColor(NativeTheme.accent)
-                    Text("尚未扫描垃圾文件，或系统当前非常干净")
-                        .font(.system(size: 14, weight: .semibold))
-                    Button("立即扫描可清理项") {
+                    Image(systemName: viewModel.hasCompletedJunkScan ? "checkmark.circle" : "sparkles")
+                        .font(.system(size: 36, weight: .light))
+                        .foregroundColor(viewModel.hasCompletedJunkScan ? NativeTheme.safeGreen : NativeTheme.accent)
+                    Text(viewModel.hasCompletedJunkScan ? "系统当前非常干净，未发现可清理项" : "智能清理扫描")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Text("自动检测浏览器缓存、系统运行日志、邮件附件缓存、废纸篓与超过 30 天的旧安装包")
+                        .font(.system(size: 12))
+                        .foregroundColor(NativeTheme.secondaryText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                    Button(viewModel.hasCompletedJunkScan ? "重新扫描" : "开始智能扫描") {
                         viewModel.scanJunk()
                     }
                     .buttonStyle(PrimaryAccentButtonStyle())
@@ -63,11 +69,6 @@ struct SmartCleanView: View {
             }
         }
         .background(Color.clear)
-        .onAppear {
-            if viewModel.junkCandidates.isEmpty && !viewModel.isScanningJunk {
-                viewModel.scanJunk()
-            }
-        }
     }
 
     private var headerBar: some View {
@@ -86,14 +87,26 @@ struct SmartCleanView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             }
-            Button(action: { viewModel.scanJunk() }) {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.clockwise")
-                    Text("重新扫描")
+            if viewModel.hasCompletedJunkScan {
+                Button(action: { viewModel.scanJunk() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("重新扫描")
+                    }
                 }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(viewModel.isScanningJunk)
+            } else {
+                Button(action: { viewModel.scanJunk() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10))
+                        Text("开始扫描")
+                    }
+                }
+                .buttonStyle(PrimaryAccentButtonStyle())
+                .disabled(viewModel.isScanningJunk)
             }
-            .buttonStyle(SecondaryButtonStyle())
-            .disabled(viewModel.isScanningJunk)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

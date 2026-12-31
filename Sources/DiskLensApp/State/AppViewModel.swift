@@ -211,6 +211,7 @@ final class AppViewModel: ObservableObject {
 
     // Smart Clean state
     @Published var isScanningJunk: Bool = false
+    @Published var hasCompletedJunkScan: Bool = false
     @Published var junkCandidates: [CleanCandidate] = []
     @Published var showAdvancedDeveloperClean: Bool = false
 
@@ -246,6 +247,7 @@ final class AppViewModel: ObservableObject {
 
     // Apps & Leftovers state
     @Published var isScanningApps: Bool = false
+    @Published var hasCompletedAppsScan: Bool = false
     @Published var installedApps: [InstalledAppRecord] = []
     @Published var orphanLeftovers: [OrphanLeftoverGroup] = []
     @Published var appSearchQuery: String = ""
@@ -874,6 +876,7 @@ final class AppViewModel: ObservableObject {
         Task {
             let results = await junkScanner.scanAll()
             self.junkCandidates = results
+            self.hasCompletedJunkScan = true
             self.isScanningJunk = false
         }
     }
@@ -1265,6 +1268,7 @@ final class AppViewModel: ObservableObject {
             let result = await appInventoryScanner.scan(runningBundleIDs: runningIDs)
             self.installedApps = result.installedApps
             self.orphanLeftovers = result.orphanLeftovers
+            self.hasCompletedAppsScan = true
             self.isScanningApps = false
         }
     }

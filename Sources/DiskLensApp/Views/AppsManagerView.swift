@@ -32,11 +32,6 @@ struct AppsManagerView: View {
             }
         }
         .background(Color.clear)
-        .onAppear {
-            if viewModel.installedApps.isEmpty && viewModel.orphanLeftovers.isEmpty && !viewModel.isScanningApps {
-                viewModel.scanApps()
-            }
-        }
     }
 
     private var headerBar: some View {
@@ -88,15 +83,28 @@ struct AppsManagerView: View {
                 .equatable()
             }
 
-            Button(action: { viewModel.scanApps() }) {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.clockwise")
-                    Text("重新扫描")
+            if viewModel.hasCompletedAppsScan {
+                Button(action: { viewModel.scanApps() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise")
+                        Text("重新扫描")
+                    }
                 }
+                .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+                .disabled(viewModel.isScanningApps)
+            } else {
+                Button(action: { viewModel.scanApps() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10))
+                        Text("开始扫描")
+                    }
+                }
+                .buttonStyle(PrimaryAccentButtonStyle())
+                .fixedSize()
+                .disabled(viewModel.isScanningApps)
             }
-            .buttonStyle(SecondaryButtonStyle())
-            .fixedSize()
-            .disabled(viewModel.isScanningApps)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -107,10 +115,18 @@ struct AppsManagerView: View {
     private var installedAppsContent: some View {
         let apps = viewModel.filteredInstalledApps()
         return Group {
-            if apps.isEmpty {
+            if !viewModel.hasCompletedAppsScan {
+                emptyPlaceholder(
+                    icon: "square.grid.2x2",
+                    title: "应用卸载与关联残留扫描",
+                    subtitle: "统计每个已安装应用的真实总占盘（本体 + 缓存/配置/容器），并自动排查已卸载软件的孤儿残留",
+                    showScanButton: true
+                )
+            } else if apps.isEmpty {
                 emptyPlaceholder(
                     icon: "square.grid.2x2",
                     title: viewModel.installedApps.isEmpty ? "未扫描到应用" : "没有匹配搜索条件的应用",
+                    subtitle: nil,
                     showScanButton: viewModel.installedApps.isEmpty
                 )
             } else {
@@ -232,10 +248,18 @@ struct AppsManagerView: View {
     private var orphanLeftoversContent: some View {
         let groups = viewModel.filteredOrphanLeftovers()
         return Group {
-            if groups.isEmpty {
+            if !viewModel.hasCompletedAppsScan {
+                emptyPlaceholder(
+                    icon: "square.grid.2x2",
+                    title: "尚未扫描应用与残留文件",
+                    subtitle: "点击下方按钮扫描 ~/Library 中的应用支持目录、缓存与容器，识别已卸载软件遗留的孤儿数据",
+                    showScanButton: true
+                )
+            } else if groups.isEmpty {
                 emptyPlaceholder(
                     icon: "checkmark.circle",
                     title: viewModel.orphanLeftovers.isEmpty ? "未发现已卸载应用的残留文件" : "没有匹配搜索条件的残留项",
+                    subtitle: nil,
                     showScanButton: false
                 )
             } else {
@@ -390,17 +414,24 @@ struct AppsManagerView: View {
         .padding(.vertical, 3)
     }
 
-    private func emptyPlaceholder(icon: String, title: String, showScanButton: Bool) -> some View {
+    private func emptyPlaceholder(icon: String, title: String, subtitle: String?, showScanButton: Bool) -> some View {
         VStack(spacing: 12) {
             Spacer()
             Image(systemName: icon)
-                .font(.system(size: 34, weight: .light))
-                .foregroundColor(NativeTheme.tertiaryText)
+                .font(.system(size: 36, weight: .light))
+                .foregroundColor(showScanButton ? NativeTheme.accent : NativeTheme.tertiaryText)
             Text(title)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundColor(NativeTheme.secondaryText)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(NativeTheme.primaryText)
+            if let subtitle = subtitle {
+                Text(subtitle)
+                    .font(.system(size: 12))
+                    .foregroundColor(NativeTheme.secondaryText)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+            }
             if showScanButton {
-                Button("立即扫描应用") {
+                Button("开始扫描应用与残留") {
                     viewModel.scanApps()
                 }
                 .buttonStyle(PrimaryAccentButtonStyle())
