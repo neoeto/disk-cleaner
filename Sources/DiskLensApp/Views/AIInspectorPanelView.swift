@@ -420,7 +420,8 @@ struct AIInspectorPanelView: View {
         let badgeColor = recommendationColor(analysis.recommendation)
         let badgeBg = recommendationBg(analysis.recommendation)
 
-        return VStack(alignment: .leading, spacing: 9) {
+        return VStack(alignment: .leading, spacing: 10) {
+            // 1. Header badges + Copy button
             HStack(spacing: 6) {
                 HStack(spacing: 4) {
                     Image(systemName: recommendationIcon(analysis.recommendation))
@@ -449,13 +450,7 @@ struct AIInspectorPanelView: View {
                 Spacer()
 
                 Button(action: {
-                    let copyText = """
-                    【\(analysis.recommendation.displayName)】\(analysis.summary)
-                    作用：\(analysis.purpose)
-                    归属：\(analysis.belongsTo)
-                    删除影响：\(analysis.deletionImpact)
-                    """
-                    aiViewModel.copyToPasteboard(copyText)
+                    aiViewModel.copyToPasteboard(formattedCopySummary(for: analysis))
                     copiedFeedback = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
                         copiedFeedback = false
@@ -466,42 +461,137 @@ struct AIInspectorPanelView: View {
                         .foregroundColor(copiedFeedback ? NativeTheme.safeGreen : NativeTheme.tertiaryText)
                 }
                 .buttonStyle(PlainButtonStyle())
-                .help("复制解读摘要")
+                .help("复制完整结构化解读")
             }
 
-            Text(analysis.summary)
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundColor(NativeTheme.primaryText)
-                .fixedSize(horizontal: false, vertical: true)
+            // 2. Headline Summary + Action Hint
+            VStack(alignment: .leading, spacing: 4) {
+                Text(analysis.summary)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(NativeTheme.primaryText)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(analysis.recommendation.shortActionHint)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(badgeColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // 3. Ownership metadata row
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "app.badge")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(NativeTheme.secondaryText)
+                    .padding(.top, 1.5)
+                Text("归属来源")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                    .fixedSize()
+                Text(analysis.belongsTo)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundColor(NativeTheme.primaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(NativeTheme.glassSubSurface.opacity(0.75))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .stroke(NativeTheme.glassBorder, lineWidth: 0.7)
+            )
+
+            // 4. Optional truncation / fallback notice banner
+            if analysis.wasTruncated || analysis.parseQuality != .structured {
+                parseQualityNoticeBanner(analysis)
+            }
 
             GlassDivider()
 
-            analysisField(title: "作用说明", icon: "info.circle", content: analysis.purpose)
-            analysisField(title: "归属来源", icon: "app.badge", content: analysis.belongsTo)
-            analysisField(title: "删除后的影响", icon: "exclamationmark.bubble", content: analysis.deletionImpact)
+            // 5. Purpose block
+            VStack(alignment: .leading, spacing: 4) {
+                Label("作用说明", systemImage: "info.circle")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(NativeTheme.secondaryText)
+                MarkdownMessageView(
+                    markdown: analysis.purpose,
+                    baseFontSize: 11.5,
+                    textColor: NativeTheme.primaryText
+                )
+            }
 
-            if !analysis.precautions.isEmpty {
+            // 6. Deletion Impact callout with risk-colored accent bar
+            HStack(alignment: .top, spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(badgeColor)
+                    .frame(width: 2.5)
+
                 VStack(alignment: .leading, spacing: 4) {
-                    Label("注意事项", systemImage: "shield.lefthalf.fill")
+                    Label("删除后的影响", systemImage: "exclamationmark.bubble")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(badgeColor)
+                    MarkdownMessageView(
+                        markdown: analysis.deletionImpact,
+                        baseFontSize: 11.5,
+                        textColor: NativeTheme.primaryText
+                    )
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(badgeBg.opacity(0.45))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(badgeColor.opacity(0.22), lineWidth: 0.8)
+            )
+
+            // 7. Precautions checklist
+            if !analysis.precautions.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("删除前注意事项", systemImage: "shield.lefthalf.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(NativeTheme.secondaryText)
-                    ForEach(analysis.precautions, id: \.self) { note in
-                        HStack(alignment: .top, spacing: 5) {
-                            Text("•")
-                                .font(.system(size: 11.5, weight: .bold))
-                                .foregroundColor(badgeColor)
-                            MarkdownInlineText(rawText: note, fontSize: 11.5)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(analysis.precautions.enumerated()), id: \.offset) { idx, note in
+                            HStack(alignment: .top, spacing: 6) {
+                                Text("\(idx + 1).")
+                                    .font(NativeTheme.monospacedDigit(size: 10.5, weight: .semibold))
+                                    .foregroundColor(badgeColor)
+                                    .frame(minWidth: 14, alignment: .trailing)
+                                MarkdownInlineText(rawText: note, fontSize: 11.5)
+                                    .lineSpacing(1.5)
+                            }
                         }
                     }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(NativeTheme.glassSubSurface.opacity(0.6))
+                    )
                 }
             }
 
+            // 8. Safer alternative callout
             if let alt = analysis.suggestedAlternative, !alt.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     Label("更安全的替代方案", systemImage: "lightbulb")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundColor(NativeTheme.accent)
-                    MarkdownInlineText(rawText: alt, fontSize: 11.5)
+                    MarkdownMessageView(
+                        markdown: alt,
+                        baseFontSize: 11.5,
+                        textColor: NativeTheme.primaryText
+                    )
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -514,13 +604,54 @@ struct AIInspectorPanelView: View {
         .styleACard(padding: 11)
     }
 
-    private func analysisField(title: String, icon: String, content: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label(title, systemImage: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(NativeTheme.secondaryText)
-            MarkdownInlineText(rawText: content, fontSize: 11.5)
+    private func parseQualityNoticeBanner(_ analysis: AIFileAnalysis) -> some View {
+        let message: String
+        if analysis.parseQuality == .repairedPartial || analysis.wasTruncated {
+            message = "部分内容受模型长度限制被截断，已自动还原可用字段"
+        } else {
+            message = "模型未按标准结构返回，已按安全文本模式展示"
         }
+
+        return HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 10.5))
+                .foregroundColor(NativeTheme.warnAmber)
+            Text(message)
+                .font(.system(size: 10.5))
+                .foregroundColor(NativeTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("重新生成") {
+                aiViewModel.reanalyzeCurrentTarget()
+            }
+            .buttonStyle(PlainButtonStyle())
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundColor(NativeTheme.accent)
+            .disabled(aiViewModel.isAnalyzing)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(NativeTheme.warnAmberBg.opacity(0.85))
+        )
+    }
+
+    private func formattedCopySummary(for analysis: AIFileAnalysis) -> String {
+        var lines: [String] = [
+            "【\(analysis.recommendation.displayName)】\(analysis.summary)",
+            "归属来源：\(analysis.belongsTo)",
+            "作用说明：\(analysis.purpose)",
+            "删除影响：\(analysis.deletionImpact)"
+        ]
+        if !analysis.precautions.isEmpty {
+            let items = analysis.precautions.enumerated().map { "\($0.offset + 1). \($0.element)" }
+            lines.append("注意事项：\n" + items.joined(separator: "\n"))
+        }
+        if let alt = analysis.suggestedAlternative, !alt.isEmpty {
+            lines.append("替代方案：\(alt)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     private var unmatchedLocalNoticeCard: some View {

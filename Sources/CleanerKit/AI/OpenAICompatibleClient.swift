@@ -82,42 +82,29 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
         严格规则：
         1. 你只会看到脱敏后的路径和浅层元数据，绝不要臆测具体文件内容；遇到不确定的第三方或个人目录，诚实说明并给出 "caution_review" 或 "keep_recommended"。
         2. 任何位于 /System、/usr、/bin、/sbin、/Library/Apple、~/Library/Keychains、~/Library/Application Support/MobileSync 或本地安全护栏标记为 protected 的路径，recommendation 必须为 "protected_do_not_delete"。
-        3. 始终使用简洁自然的简体中文回答。
-        4. 请只返回一个合法的 JSON 对象（不要包含 Markdown 代码块或多余前后缀），字段结构严格如下：
+        3. 始终使用简洁自然的简体中文回答，避免冗长重复；字符串内如需引号请使用中文引号「」，不要在 JSON 字符串中直接换行。
+        4. 请只返回一个合法且完整的 JSON 对象（不要包含 Markdown 代码块、解释性前后缀或额外字段），严格遵守以下字段与长度规范：
         {
-          "summary": "一句话核心结论（20-45字）",
-          "purpose": "详细解释该文件/文件夹的作用和生成原因（2-4句话）",
-          "belongsTo": "归属的软件、开发工具或 macOS 系统模块名称",
+          "summary": "一句话核心结论（15-40字，简洁直白）",
+          "purpose": "清晰解释该文件/文件夹的作用与生成原因（50-140字，2-3句话）",
+          "belongsTo": "简洁的归属软件、开发工具或 macOS 系统模块名称（不超过30字）",
           "recommendation": "safe_to_delete | caution_review | keep_recommended | protected_do_not_delete",
-          "deletionImpact": "如果删除它会发生什么（是否自动重建、会不会丢配置/数据/登录态）",
-          "precautions": ["删除前注意事项1", "注意事项2"],
-          "suggestedAlternative": "可选：更安全或更精准的清理方式（若无则为 null）"
+          "deletionImpact": "删除后的具体影响：是否会自动重建、会不会影响配置/数据/登录态（40-120字）",
+          "precautions": ["删除前注意事项1（不超过40字）", "注意事项2"],
+          "suggestedAlternative": "可选：更安全或更精准的清理方式/命令（无则为 null）"
         }
         """
 
         let userPrompt = """
-        请分析以下 macOS 路径并给出作用说明与删除建议：
+        请分析以下 macOS 路径并严格按 JSON 格式返回作用说明与删除建议：
 
         \(context.formattedPromptPayload())
         """
 
-        let requestBody = ChatCompletionRequest(
-            model: configuration.trimmedModel,
-            messages: [
-                .init(role: "system", content: systemPrompt),
-                .init(role: "user", content: userPrompt)
-            ],
-            temperature: 0.2,
-            max_tokens: 900,
-            stream: false
-        )
-
-        let request = try buildURLRequest(
-            url: endpoint,
-            body: requestBody,
-            apiKey: apiKey,
-            timeout: configuration.timeoutSeconds
-        )
+        let messages: [ChatMessageDTO] = [
+            .init(role: "system", content: systemPrompt),
+            .init(role: "user", content: userPrompt)
+        ]
 
         let (activeSession, ownsSession) = try makeRequestSession(
             configuration: configuration,
@@ -130,17 +117,61 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
             }
         }
 
-        let (data, response) = try await fetchData(
-            for: request,
-            using: activeSession,
-            proxyURL: configuration.trimmedProxyURL
-        )
-        try validateHTTPResponse(response: response, data: data)
+        // First request with `response_format: { "type": "json_object" }`.
+        // If an older OpenAI-compatible proxy or local server rejects `response_format` with HTTP 400/422,
+        // automatically retry once without `response_format`.
+        let data: Data
+        do {
+            let structuredBody = ChatCompletionRequest(
+                model: configuration.trimmedModel,
+                messages: messages,
+                temperature: 0.2,
+                max_tokens: 2048,
+                stream: false,
+                response_format: .jsonObject
+            )
+            let request = try buildURLRequest(
+                url: endpoint,
+                body: structuredBody,
+                apiKey: apiKey,
+                timeout: configuration.timeoutSeconds
+            )
+            let (respData, response) = try await fetchData(
+                for: request,
+                using: activeSession,
+                proxyURL: configuration.trimmedProxyURL
+            )
+            try validateHTTPResponse(response: response, data: respData)
+            data = respData
+        } catch let AIError.httpError(code, _) where code == 400 || code == 422 {
+            let fallbackBody = ChatCompletionRequest(
+                model: configuration.trimmedModel,
+                messages: messages,
+                temperature: 0.2,
+                max_tokens: 2048,
+                stream: false,
+                response_format: nil
+            )
+            let fallbackRequest = try buildURLRequest(
+                url: endpoint,
+                body: fallbackBody,
+                apiKey: apiKey,
+                timeout: configuration.timeoutSeconds
+            )
+            let (respData, response) = try await fetchData(
+                for: fallbackRequest,
+                using: activeSession,
+                proxyURL: configuration.trimmedProxyURL
+            )
+            try validateHTTPResponse(response: response, data: respData)
+            data = respData
+        }
 
-        let content = try Self.extractMessageContent(from: data)
+        let completion = try Self.extractCompletion(from: data)
         return Self.parseStructuredAnalysis(
-            rawContent: content,
-            modelName: configuration.trimmedModel
+            rawContent: completion.content,
+            modelName: configuration.trimmedModel,
+            wasTruncated: completion.wasTruncated
         )
     }
 
@@ -197,8 +228,9 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
                 model: configuration.trimmedModel,
                 messages: messages,
                 temperature: 0.3,
-                max_tokens: 1200,
-                stream: true
+                max_tokens: 1600,
+                stream: true,
+                response_format: nil
             )
 
             let request: URLRequest
@@ -256,7 +288,8 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
             ],
             temperature: 0.0,
             max_tokens: 16,
-            stream: false
+            stream: false,
+            response_format: nil
         )
 
         let testTimeout: TimeInterval = 30
@@ -441,7 +474,21 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
     }
 
     // MARK: - Response Parsing
-    public static func extractMessageContent(from data: Data, allowReasoningFallback: Bool = false) throws -> String {
+    public struct ExtractedCompletion: Equatable, Sendable {
+        public let content: String
+        public let finishReason: String?
+
+        public var wasTruncated: Bool {
+            finishReason?.lowercased() == "length"
+        }
+
+        public init(content: String, finishReason: String?) {
+            self.content = content
+            self.finishReason = finishReason
+        }
+    }
+
+    public static func extractCompletion(from data: Data, allowReasoningFallback: Bool = false) throws -> ExtractedCompletion {
         struct ResponseDTO: Decodable {
             struct Choice: Decodable {
                 struct Message: Decodable {
@@ -449,6 +496,7 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
                     let reasoning_content: String?
                 }
                 let message: Message?
+                let finish_reason: String?
             }
             let choices: [Choice]?
         }
@@ -460,16 +508,23 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
             throw AIError.decodingFailed("响应 JSON 结构不匹配")
         }
 
-        if let content = decoded.choices?.first?.message?.content,
+        let firstChoice = decoded.choices?.first
+        let finishReason = firstChoice?.finish_reason
+
+        if let content = firstChoice?.message?.content,
            !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return content
+            return ExtractedCompletion(content: content, finishReason: finishReason)
         }
         if allowReasoningFallback,
-           let reasoning = decoded.choices?.first?.message?.reasoning_content,
+           let reasoning = firstChoice?.message?.reasoning_content,
            !reasoning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return reasoning
+            return ExtractedCompletion(content: reasoning, finishReason: finishReason)
         }
         throw AIError.invalidResponse
+    }
+
+    public static func extractMessageContent(from data: Data, allowReasoningFallback: Bool = false) throws -> String {
+        try extractCompletion(from: data, allowReasoningFallback: allowReasoningFallback).content
     }
 
     public static func extractErrorDetail(from data: Data) -> String {
@@ -498,64 +553,13 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
 
     public static func parseStructuredAnalysis(
         rawContent: String,
-        modelName: String
+        modelName: String,
+        wasTruncated: Bool = false
     ) -> AIFileAnalysis {
-        let stripped = stripReasoningAndFences(from: rawContent)
-
-        if let jsonString = extractOutermostJSONObject(from: stripped),
-           let jsonData = jsonString.data(using: .utf8),
-           let object = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
-            let summary = nonEmptyString(object["summary"])
-                ?? nonEmptyString(object["purpose"])
-                ?? "已完成 AI 分析"
-            let purpose = nonEmptyString(object["purpose"])
-                ?? summary
-            let belongsTo = nonEmptyString(object["belongsTo"])
-                ?? nonEmptyString(object["belongs_to"])
-                ?? "未明确归属"
-            let recRaw = nonEmptyString(object["recommendation"]) ?? "caution_review"
-            let recommendation = AIAdviceRecommendation.fromLooseString(recRaw)
-            let deletionImpact = nonEmptyString(object["deletionImpact"])
-                ?? nonEmptyString(object["deletion_impact"])
-                ?? "删除前建议确认该目录内没有需要保留的个人数据或配置。"
-
-            var precautions: [String] = []
-            if let list = object["precautions"] as? [Any] {
-                precautions = list.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-            } else if let single = nonEmptyString(object["precautions"]) {
-                precautions = [single]
-            }
-
-            let alternative = nonEmptyString(object["suggestedAlternative"])
-                ?? nonEmptyString(object["suggested_alternative"])
-
-            return AIFileAnalysis(
-                summary: summary,
-                purpose: purpose,
-                belongsTo: belongsTo,
-                recommendation: recommendation,
-                deletionImpact: deletionImpact,
-                precautions: precautions,
-                suggestedAlternative: alternative,
-                source: .aiModel,
-                modelName: modelName
-            )
-        }
-
-        // Graceful fallback if the model replied with plain prose instead of JSON
-        let cleanProse = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
-        let firstLine = cleanProse.split(whereSeparator: \.isNewline).first.map(String.init) ?? "AI 已返回解读结果"
-        return AIFileAnalysis(
-            summary: String(firstLine.prefix(60)),
-            purpose: cleanProse.isEmpty ? "AI 返回了空内容，请重试。" : cleanProse,
-            belongsTo: "见上方说明",
-            recommendation: .cautionReview,
-            deletionImpact: "模型未返回结构化风险分级，建议结合上方文字说明谨慎判断后再移至废纸篓。",
-            precautions: ["建议先在 Finder 或快速预览中核对内容。"],
-            suggestedAlternative: nil,
-            source: .aiModel,
-            modelName: modelName
+        AIResponseParser.parse(
+            rawContent: rawContent,
+            modelName: modelName,
+            wasTruncated: wasTruncated
         )
     }
 
@@ -585,44 +589,6 @@ public final class OpenAICompatibleClient: @unchecked Sendable {
         }
         return nil
     }
-
-    private static func stripReasoningAndFences(from raw: String) -> String {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Strip <think>...</think> blocks emitted by reasoning models
-        while let openRange = text.range(of: "<think>"),
-              let closeRange = text.range(of: "</think>", range: openRange.upperBound..<text.endIndex) {
-            text.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
-        }
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        if text.hasPrefix("```") {
-            if let firstNewline = text.firstIndex(of: "\n") {
-                text = String(text[text.index(after: firstNewline)...])
-            }
-            if let endFence = text.range(of: "```", options: .backwards) {
-                text = String(text[..<endFence.lowerBound])
-            }
-        }
-        return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func extractOutermostJSONObject(from text: String) -> String? {
-        guard let start = text.firstIndex(of: "{"),
-              let end = text.lastIndex(of: "}"),
-              start < end else {
-            return nil
-        }
-        return String(text[start...end])
-    }
-
-    private static func nonEmptyString(_ value: Any?) -> String? {
-        guard let str = value as? String else { return nil }
-        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty || trimmed.lowercased() == "null" {
-            return nil
-        }
-        return trimmed
-    }
 }
 
 public enum SSEEvent: Equatable, Sendable {
@@ -636,12 +602,19 @@ private struct ChatMessageDTO: Encodable {
     let content: String
 }
 
+private struct ResponseFormatDTO: Encodable {
+    let type: String
+
+    static let jsonObject = ResponseFormatDTO(type: "json_object")
+}
+
 private struct ChatCompletionRequest: Encodable {
     let model: String
     let messages: [ChatMessageDTO]
     let temperature: Double
     let max_tokens: Int
     let stream: Bool
+    let response_format: ResponseFormatDTO?
 }
 
 private final class DataTaskBox: @unchecked Sendable {

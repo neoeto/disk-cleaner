@@ -120,7 +120,9 @@ public final class AIAdvisorService: @unchecked Sendable {
             suggestedAlternative: analysis.suggestedAlternative,
             source: analysis.source,
             modelName: analysis.modelName,
-            analyzedAt: analysis.analyzedAt
+            analyzedAt: analysis.analyzedAt,
+            parseQuality: analysis.parseQuality,
+            wasTruncated: analysis.wasTruncated
         )
     }
 

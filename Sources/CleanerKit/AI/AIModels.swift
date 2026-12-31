@@ -297,6 +297,15 @@ public enum AIAnalysisSource: String, Codable, Equatable, Sendable {
     }
 }
 
+public enum AIAnalysisParseQuality: String, Codable, Equatable, Sendable {
+    /// Complete valid JSON object parsed cleanly.
+    case structured
+    /// JSON was truncated or slightly malformed, and structured fields were recovered.
+    case repairedPartial
+    /// Model returned plain prose or unrecoverable text instead of structured JSON.
+    case proseFallback
+}
+
 public struct AIFileAnalysis: Codable, Equatable, Sendable {
     public let summary: String
     public let purpose: String
@@ -308,6 +317,8 @@ public struct AIFileAnalysis: Codable, Equatable, Sendable {
     public let source: AIAnalysisSource
     public let modelName: String?
     public let analyzedAt: Date
+    public let parseQuality: AIAnalysisParseQuality
+    public let wasTruncated: Bool
 
     public init(
         summary: String,
@@ -319,7 +330,9 @@ public struct AIFileAnalysis: Codable, Equatable, Sendable {
         suggestedAlternative: String? = nil,
         source: AIAnalysisSource,
         modelName: String? = nil,
-        analyzedAt: Date = Date()
+        analyzedAt: Date = Date(),
+        parseQuality: AIAnalysisParseQuality = .structured,
+        wasTruncated: Bool = false
     ) {
         self.summary = summary
         self.purpose = purpose
@@ -331,6 +344,39 @@ public struct AIFileAnalysis: Codable, Equatable, Sendable {
         self.source = source
         self.modelName = modelName
         self.analyzedAt = analyzedAt
+        self.parseQuality = parseQuality
+        self.wasTruncated = wasTruncated
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case summary
+        case purpose
+        case belongsTo
+        case recommendation
+        case deletionImpact
+        case precautions
+        case suggestedAlternative
+        case source
+        case modelName
+        case analyzedAt
+        case parseQuality
+        case wasTruncated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        summary = try container.decode(String.self, forKey: .summary)
+        purpose = try container.decode(String.self, forKey: .purpose)
+        belongsTo = try container.decode(String.self, forKey: .belongsTo)
+        recommendation = try container.decode(AIAdviceRecommendation.self, forKey: .recommendation)
+        deletionImpact = try container.decode(String.self, forKey: .deletionImpact)
+        precautions = try container.decodeIfPresent([String].self, forKey: .precautions) ?? []
+        suggestedAlternative = try container.decodeIfPresent(String.self, forKey: .suggestedAlternative)
+        source = try container.decode(AIAnalysisSource.self, forKey: .source)
+        modelName = try container.decodeIfPresent(String.self, forKey: .modelName)
+        analyzedAt = try container.decodeIfPresent(Date.self, forKey: .analyzedAt) ?? Date()
+        parseQuality = try container.decodeIfPresent(AIAnalysisParseQuality.self, forKey: .parseQuality) ?? .structured
+        wasTruncated = try container.decodeIfPresent(Bool.self, forKey: .wasTruncated) ?? false
     }
 }
 

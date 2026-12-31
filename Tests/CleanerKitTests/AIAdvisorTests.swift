@@ -491,4 +491,208 @@ final class AIAdvisorTests: XCTestCase {
         )
         XCTAssertTrue(withProxyErr.localizedDescription.contains("http://proxy.example.com:8080"))
     }
+
+    // MARK: - 9. Resilient Structured JSON Parsing, Truncation Repair & Response Format Fallback
+    func testTruncatedJSONFromRealScreenshotIsRecoveredStructurally() {
+        let truncatedRaw = """
+        {"summary":"Chrome 自动更新时遗留的临时签名副本，删除即可释放 11 GB 空间。","purpose":"这是 Google Chrome 在自动更新或重新签名时，于当前用户的临时目录中创建的 Chrome.app 克隆副本，供代码签名与校验使用。每次更新通常会生成一个 code_sign_clone.* 目录，正常结束后会自动清理；当前残留了 5 份（每份约 1.5–2.4 GB），说明有若干次更新被中断、异常退出或清理失败。它们只是应用安装包副本，不包含书签、历史记录、登录态或扩展配置。","belongsTo":"Google Chrome / Google Software Update (macOS 用户临时目录 /var/folders/.../X)","recommendation":"safe_to_delete","deletionImpact":"删除后不会影响 Chrome 的正常使用，书签、密码、扩展、历史记录等配置都存放在 ~/Library/Application Support/Google/Chrome，与这里无关。这些副本属于一次性临时产物
+        """
+
+        let parsed = OpenAICompatibleClient.parseStructuredAnalysis(
+            rawContent: truncatedRaw,
+            modelName: "gpt-4o-mini",
+            wasTruncated: true
+        )
+
+        XCTAssertEqual(parsed.parseQuality, .repairedPartial)
+        XCTAssertTrue(parsed.wasTruncated)
+        XCTAssertEqual(parsed.recommendation, .safeToDelete)
+        XCTAssertEqual(parsed.summary, "Chrome 自动更新时遗留的临时签名副本，删除即可释放 11 GB 空间。")
+        XCTAssertFalse(parsed.summary.contains("{"))
+        XCTAssertFalse(parsed.purpose.contains("\"summary\""))
+        XCTAssertTrue(parsed.purpose.contains("code_sign_clone.*"))
+        XCTAssertEqual(parsed.belongsTo, "Google Chrome / Google Software Update (macOS 用户临时目录 /var/folders/.../X)")
+        XCTAssertTrue(parsed.deletionImpact.contains("这些副本属于一次性临时产物"))
+        XCTAssertTrue(parsed.deletionImpact.hasSuffix("…"))
+    }
+
+    func testTruncatedJSONEdgeCasesMidKeyAfterColonAndUnclosedFence() {
+        // Case 1: Truncated mid-key with unclosed ```json fence
+        let midKey = """
+        ```json
+        {"summary":"临时更新缓存，可安全删除。","belongsTo":"Chrome","recommendation":"safe_to_delete","purp
+        """
+        let r1 = AIResponseParser.parse(rawContent: midKey, modelName: "test-model")
+        XCTAssertEqual(r1.parseQuality, .repairedPartial)
+        XCTAssertTrue(r1.wasTruncated)
+        XCTAssertEqual(r1.summary, "临时更新缓存，可安全删除。")
+        XCTAssertEqual(r1.belongsTo, "Chrome")
+        XCTAssertEqual(r1.recommendation, .safeToDelete)
+
+        // Case 2: Truncated right after colon
+        let afterColon = """
+        {"summary":"构建缓存目录","purpose":"存放中间编译产物","recommendation":"safe_to_delete","deletionImpact":
+        """
+        let r2 = AIResponseParser.parse(rawContent: afterColon, modelName: "test-model")
+        XCTAssertEqual(r2.parseQuality, .repairedPartial)
+        XCTAssertTrue(r2.wasTruncated)
+        XCTAssertEqual(r2.summary, "构建缓存目录")
+        XCTAssertEqual(r2.purpose, "存放中间编译产物")
+        XCTAssertEqual(r2.recommendation, .safeToDelete)
+
+        // Case 3: Truncated inside precautions array
+        let midArray = """
+        {"summary":"旧日志文件","purpose":"记录运行日志","belongsTo":"App","recommendation":"safe_to_delete","deletionImpact":"无副作用","precautions":["先关闭应用","确认无需排障
+        """
+        let r3 = AIResponseParser.parse(rawContent: midArray, modelName: "test-model")
+        XCTAssertEqual(r3.parseQuality, .repairedPartial)
+        XCTAssertEqual(r3.precautions, ["先关闭应用", "确认无需排障"])
+    }
+
+    func testMalformedJSONWithUnescapedNewlinesTrailingCommasAndWrapper() {
+        let messy = """
+        以下是分析结果：
+        {
+          "result": {
+            "summary": "Xcode 派生数据缓存",
+            "purpose": "保存索引与编译产物，
+        可随时重新生成。",
+            "belongs_to": "Apple Xcode",
+            "recommendation": "safe_to_delete",
+            "deletion_impact": "下次构建会稍慢，不会影响源码。",
+            "precautions": ["先关闭 Xcode",],
+            "suggested_alternative": null,
+          }
+        }
+        """
+
+        let parsed = AIResponseParser.parse(rawContent: messy, modelName: "qwen-plus")
+        XCTAssertEqual(parsed.recommendation, .safeToDelete)
+        XCTAssertEqual(parsed.belongsTo, "Apple Xcode")
+        XCTAssertEqual(parsed.summary, "Xcode 派生数据缓存")
+        XCTAssertTrue(parsed.purpose.contains("可随时重新生成"))
+        XCTAssertEqual(parsed.precautions, ["先关闭 Xcode"])
+        XCTAssertNil(parsed.suggestedAlternative)
+    }
+
+    func testKeyBoundaryExtractionRecoversJSONWithUnescapedInnerQuotes() {
+        let brokenQuotes = """
+        {"summary":"用于 "Chrome" 更新的临时目录","purpose":"更新器写入的 "临时" 副本","belongsTo":"Google Chrome","recommendation":"safe_to_delete","deletionImpact":"删除后不影响正常使用","precautions":["先关闭 Chrome"]}
+        """
+
+        let parsed = AIResponseParser.parse(rawContent: brokenQuotes, modelName: "local-llm")
+        XCTAssertEqual(parsed.parseQuality, .repairedPartial)
+        XCTAssertEqual(parsed.recommendation, .safeToDelete)
+        XCTAssertEqual(parsed.belongsTo, "Google Chrome")
+        XCTAssertFalse(parsed.summary.hasPrefix("{"))
+        XCTAssertTrue(parsed.summary.contains("Chrome"))
+        XCTAssertEqual(parsed.precautions, ["先关闭 Chrome"])
+    }
+
+    func testLabeledChineseProseAndUnrecoverableBrokenJSONNeverLeakRawJSON() {
+        // Labeled Chinese prose without JSON
+        let chineseLabeled = """
+        核心结论：这是浏览器缓存目录，可安全清理。
+        作用说明：存放网页静态资源缓存以加速加载。
+        归属来源：Safari 浏览器
+        清理建议：安全可删
+        删除后的影响：不会丢失书签或历史记录，再次访问网页会自动重建。
+        注意事项：
+        - 建议先关闭浏览器
+        """
+        let labeled = AIResponseParser.parse(rawContent: chineseLabeled, modelName: "ollama")
+        XCTAssertEqual(labeled.parseQuality, .repairedPartial)
+        XCTAssertEqual(labeled.recommendation, .safeToDelete)
+        XCTAssertEqual(labeled.belongsTo, "Safari 浏览器")
+        XCTAssertEqual(labeled.precautions, ["建议先关闭浏览器"])
+
+        // Totally broken JSON fragment with no extractable value must never display raw `{`
+        let hopelessJSON = #"{"unknown_key": "value", "broken"#
+        let safeFallback = AIResponseParser.parse(rawContent: hopelessJSON, modelName: "ollama")
+        XCTAssertEqual(safeFallback.parseQuality, .proseFallback)
+        XCTAssertTrue(safeFallback.wasTruncated)
+        XCTAssertFalse(safeFallback.summary.contains("{"))
+        XCTAssertFalse(safeFallback.purpose.contains("{"))
+    }
+
+    private func readRequestBody(_ request: URLRequest) -> Data {
+        if let body = request.httpBody {
+            return body
+        }
+        guard let stream = request.httpBodyStream else {
+            return Data()
+        }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let bufferSize = 4096
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let read = stream.read(buffer, maxLength: bufferSize)
+            if read > 0 {
+                data.append(buffer, count: read)
+            } else {
+                break
+            }
+        }
+        return data
+    }
+
+    func testAnalyzeSendsResponseFormatAndFallsBackOnHTTP400AndDetectsLengthTruncation() async throws {
+        let client = OpenAICompatibleClient(session: makeMockSession())
+        var attempt = 0
+
+        AIMockURLProtocol.requestHandler = { [self] req in
+            attempt += 1
+            let bodyData = readRequestBody(req)
+            let json = (try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any]) ?? [:]
+            XCTAssertEqual(json["max_tokens"] as? Int, 2048)
+
+            if attempt == 1 {
+                // First attempt must include response_format: { type: "json_object" }
+                let rf = json["response_format"] as? [String: String]
+                XCTAssertEqual(rf?["type"], "json_object")
+                let errBody = #"{"error":{"message":"response_format is not supported by this model"}}"#.data(using: .utf8)!
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 400, httpVersion: nil, headerFields: nil)!
+                return (resp, errBody)
+            } else {
+                // Second attempt retries cleanly without response_format
+                XCTAssertNil(json["response_format"])
+                let truncatedContent = #"{"summary":"可清理的临时更新副本","purpose":"Chrome 自动更新临时副本","belongsTo":"Google Chrome","recommendation":"safe_to_delete","deletionImpact":"删除不影响使用，属于一次性临时产物"#
+                let responseObj: [String: Any] = [
+                    "choices": [
+                        [
+                            "finish_reason": "length",
+                            "message": [
+                                "content": truncatedContent
+                            ]
+                        ]
+                    ]
+                ]
+                let data = try JSONSerialization.data(withJSONObject: responseObj)
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (resp, data)
+            }
+        }
+
+        let context = FileContextSnapshot(
+            sanitizedPath: "/var/folders/xx/T/code_sign_clone.abc",
+            name: "code_sign_clone.abc",
+            isDirectory: true,
+            sizeBytes: 2_000_000_000,
+            safetyRisk: .review,
+            source: .spaceAnalyzer
+        )
+        let config = AIConfiguration(provider: .custom, baseURL: "http://localhost:8080/v1", model: "local-model")
+        let result = try await client.analyze(context: context, configuration: config, apiKey: nil)
+
+        XCTAssertEqual(attempt, 2)
+        XCTAssertEqual(result.recommendation, .safeToDelete)
+        XCTAssertEqual(result.parseQuality, .repairedPartial)
+        XCTAssertTrue(result.wasTruncated)
+        XCTAssertEqual(result.summary, "可清理的临时更新副本")
+        XCTAssertEqual(result.belongsTo, "Google Chrome")
+        XCTAssertTrue(result.deletionImpact.hasSuffix("…"))
+    }
 }
