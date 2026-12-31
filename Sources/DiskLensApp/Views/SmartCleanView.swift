@@ -163,9 +163,6 @@ struct SmartCleanView: View {
 
                 Button(action: {
                     viewModel.selectedTab = .developerClean
-                    if viewModel.developerScanResult == nil && !viewModel.isScanningDeveloper {
-                        viewModel.startDeveloperScan()
-                    }
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "terminal")

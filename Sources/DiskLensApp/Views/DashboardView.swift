@@ -56,9 +56,6 @@ struct DashboardView: View {
                             isPrimary: false
                         ) {
                             viewModel.selectedTab = .developerClean
-                            if viewModel.developerScanResult == nil && !viewModel.isScanningDeveloper {
-                                viewModel.startDeveloperScan()
-                            }
                         }
 
                         quickActionCard(

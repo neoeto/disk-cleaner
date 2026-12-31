@@ -35,11 +35,6 @@ struct DeveloperCleanView: View {
             }
         }
         .background(Color.clear)
-        .onAppear {
-            if viewModel.developerScanResult == nil && !viewModel.isScanningDeveloper {
-                viewModel.startDeveloperScan()
-            }
-        }
     }
 
     // MARK: - Header Bar
@@ -112,6 +107,16 @@ struct DeveloperCleanView: View {
                     viewModel.cancelDeveloperScan()
                 }
                 .buttonStyle(SecondaryButtonStyle())
+                .fixedSize()
+            } else if viewModel.developerScanResult == nil {
+                Button(action: { viewModel.startDeveloperScan() }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 10))
+                        Text("开始扫描")
+                    }
+                }
+                .buttonStyle(PrimaryAccentButtonStyle())
                 .fixedSize()
             } else {
                 Button(action: { viewModel.startDeveloperScan() }) {
@@ -767,7 +772,7 @@ struct DeveloperCleanView: View {
     // MARK: - Empty & Error States
 
     private var emptyInitialView: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             Spacer()
             Image(systemName: "terminal")
                 .font(.system(size: 36, weight: .light))
@@ -780,6 +785,67 @@ struct DeveloperCleanView: View {
                 .foregroundColor(NativeTheme.secondaryText)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 480)
+
+            // Pre-scan workspace configuration preview
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Text("将扫描的本地代码工作区")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Spacer()
+                    Button(action: { viewModel.addDeveloperWorkspaceRoot() }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("添加目录")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundColor(NativeTheme.accent)
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+
+                if viewModel.developerWorkspaceRoots.isEmpty {
+                    Text("未配置代码工作区（将仅扫描系统级开发缓存与容器/AI 模型，可随时添加代码目录）")
+                        .font(.system(size: 11))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(viewModel.developerWorkspaceRoots, id: \.path) { root in
+                                HStack(spacing: 5) {
+                                    Image(systemName: "folder")
+                                        .font(.system(size: 10.5))
+                                        .foregroundColor(NativeTheme.accent)
+                                    Text(shortHomePath(root))
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(NativeTheme.primaryText)
+                                    Button(action: { viewModel.removeDeveloperWorkspaceRoot(root) }) {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundColor(NativeTheme.tertiaryText)
+                                    }
+                                    .buttonStyle(PlainButtonStyle())
+                                    .help("移除此工作区")
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(NativeTheme.glassSubSurface)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .stroke(NativeTheme.glassBorder, lineWidth: 0.8)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 480)
+            .styleACard(padding: 10, cornerRadius: 9)
+
             Button("开始开发者深度扫描") {
                 viewModel.startDeveloperScan()
             }

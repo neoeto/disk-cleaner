@@ -954,7 +954,9 @@ final class AppViewModel: ObservableObject {
         if panel.runModal() == .OK, !panel.urls.isEmpty {
             let combined = developerWorkspaceRoots + panel.urls
             developerWorkspaceRoots = DeveloperCleanScanner.deduplicateWorkspaceRoots(combined)
-            startDeveloperScan()
+            if developerScanResult != nil {
+                startDeveloperScan()
+            }
         }
     }
 
@@ -968,7 +970,9 @@ final class AppViewModel: ObservableObject {
 
     func resetDeveloperWorkspaceRootsToDefault() {
         developerWorkspaceRoots = DeveloperCleanScanner.defaultWorkspaceRoots()
-        startDeveloperScan()
+        if developerScanResult != nil {
+            startDeveloperScan()
+        }
     }
 
     func filteredDeveloperGroups() -> [DeveloperCleanGroup] {
