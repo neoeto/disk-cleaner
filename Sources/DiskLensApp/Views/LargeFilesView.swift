@@ -86,7 +86,7 @@ struct LargeFilesView: View {
         let url = viewModel.snapshot?.url(for: node.id) ?? viewModel.selectedScanURL
 
         return HStack(spacing: 10) {
-            Button(action: { viewModel.toggleCollector(nodeID: node.id) }) {
+            Button(action: { viewModel.toggleCollector(nodeID: node.id, source: .largeFiles) }) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
                     .font(.system(size: 15))
                     .foregroundColor(checked ? NativeTheme.accent : NativeTheme.tertiaryText)

@@ -212,7 +212,14 @@ final class AppViewModel: ObservableObject {
     @Published var updateErrorMessage: String?
 
     // Collector & Deletion state
-    @Published var collectorItems: [CollectorItem] = []
+    @Published var collectorItems: [CollectorItem] = [] {
+        didSet {
+            if collectorItems.isEmpty && isCollectorDrawerExpanded {
+                isCollectorDrawerExpanded = false
+            }
+        }
+    }
+    @Published var isCollectorDrawerExpanded: Bool = false
     @Published var isCleaning: Bool = false
     @Published var deletionCompletedSummary: String?
     @Published var lastCleanBanner: String?
@@ -733,7 +740,8 @@ final class AppViewModel: ObservableObject {
                 sizeBytes: target.sizeBytes,
                 riskLevel: target.riskLevel,
                 deleteContentsOnly: target.deleteContentsOnly,
-                isRunningAppWarning: target.isRunningAppWarning
+                isRunningAppWarning: target.isRunningAppWarning,
+                source: CollectorSource(aiContextSource: target.context.source)
             ))
         }
     }
@@ -763,7 +771,8 @@ final class AppViewModel: ObservableObject {
                     url: candidate.url,
                     sizeBytes: candidate.sizeBytes,
                     riskLevel: candidate.riskLevel,
-                    deleteContentsOnly: candidate.deleteContentsOnly
+                    deleteContentsOnly: candidate.deleteContentsOnly,
+                    source: .smartClean
                 ))
             }
         }
@@ -849,7 +858,8 @@ final class AppViewModel: ObservableObject {
                 url: entry.url,
                 sizeBytes: entry.sizeBytes,
                 riskLevel: risk,
-                deleteContentsOnly: false
+                deleteContentsOnly: false,
+                source: .duplicates
             ))
         }
     }
@@ -873,7 +883,8 @@ final class AppViewModel: ObservableObject {
                         url: entry.url,
                         sizeBytes: entry.sizeBytes,
                         riskLevel: risk,
-                        deleteContentsOnly: false
+                        deleteContentsOnly: false,
+                        source: .duplicates
                     ))
                 }
             }
@@ -935,7 +946,8 @@ final class AppViewModel: ObservableObject {
                     sizeBytes: app.appBundleBytes,
                     riskLevel: .review,
                     deleteContentsOnly: false,
-                    isRunningAppWarning: app.isRunning
+                    isRunningAppWarning: app.isRunning,
+                    source: .apps
                 ))
             }
             for item in app.associatedItems {
@@ -949,7 +961,8 @@ final class AppViewModel: ObservableObject {
                         sizeBytes: item.sizeBytes,
                         riskLevel: .review,
                         deleteContentsOnly: false,
-                        isRunningAppWarning: app.isRunning
+                        isRunningAppWarning: app.isRunning,
+                        source: .apps
                     ))
                 }
             }
@@ -973,7 +986,8 @@ final class AppViewModel: ObservableObject {
                 sizeBytes: item.sizeBytes,
                 riskLevel: .review,
                 deleteContentsOnly: false,
-                isRunningAppWarning: app.isRunning
+                isRunningAppWarning: app.isRunning,
+                source: .apps
             ))
         }
     }
@@ -998,7 +1012,8 @@ final class AppViewModel: ObservableObject {
                         url: item.url,
                         sizeBytes: item.sizeBytes,
                         riskLevel: .review,
-                        deleteContentsOnly: false
+                        deleteContentsOnly: false,
+                        source: .orphanLeftover
                     ))
                 }
             }
@@ -1006,7 +1021,7 @@ final class AppViewModel: ObservableObject {
     }
 
     // MARK: - Collector Management
-    func toggleCollector(nodeID: NodeID) {
+    func toggleCollector(nodeID: NodeID, source: CollectorSource = .spaceAnalyzer) {
         guard let snapshot = snapshot, let node = snapshot.node(for: nodeID) else { return }
         let url = snapshot.url(for: nodeID)
         let risk = safetyGuard.classify(url: url)
@@ -1023,7 +1038,8 @@ final class AppViewModel: ObservableObject {
                 url: url,
                 sizeBytes: node.size(using: sizeMetric),
                 riskLevel: risk,
-                deleteContentsOnly: false
+                deleteContentsOnly: false,
+                source: source
             )
             collectorItems.append(item)
         }
@@ -1042,7 +1058,8 @@ final class AppViewModel: ObservableObject {
                 url: candidate.url,
                 sizeBytes: candidate.sizeBytes,
                 riskLevel: candidate.riskLevel,
-                deleteContentsOnly: candidate.deleteContentsOnly
+                deleteContentsOnly: candidate.deleteContentsOnly,
+                source: .smartClean
             )
             collectorItems.append(item)
         }
@@ -1056,7 +1073,28 @@ final class AppViewModel: ObservableObject {
         collectedIDs.contains("node:\(nodeID)")
     }
 
+    func toggleCollectorDrawer() {
+        if isCollectorDrawerExpanded {
+            isCollectorDrawerExpanded = false
+        } else if !collectorItems.isEmpty && !isCleaning {
+            isCollectorDrawerExpanded = true
+        }
+    }
+
+    func removeCollectorItem(id: String) {
+        collectorItems.removeAll { $0.id == id }
+    }
+
+    func revealCollectorItemInFinder(_ item: CollectorItem) {
+        NSWorkspace.shared.activateFileViewerSelecting([item.url])
+    }
+
+    func quickLookCollectorItem(_ item: CollectorItem) {
+        QuickLookController.shared.preview(url: item.url)
+    }
+
     func clearCollector() {
+        isCollectorDrawerExpanded = false
         collectorItems.removeAll()
     }
 
@@ -1067,6 +1105,7 @@ final class AppViewModel: ObservableObject {
     func executeClean(permanent: Bool) {
         guard !collectorItems.isEmpty, !isCleaning else { return }
 
+        isCollectorDrawerExpanded = false
         let cancelToken = ScanCancellationToken()
         deletionCancellation = cancelToken
         isCleaning = true

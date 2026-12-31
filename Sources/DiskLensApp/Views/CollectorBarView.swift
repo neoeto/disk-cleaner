@@ -8,57 +8,44 @@ private func formatCount(_ value: Int) -> String {
 
 struct CollectorBarView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var isHoveringSummary = false
+
+    private var canExpandBasket: Bool {
+        !viewModel.collectorItems.isEmpty && !viewModel.isCleaning
+    }
 
     var body: some View {
         VStack(spacing: 0) {
+            if viewModel.isCollectorDrawerExpanded && canExpandBasket {
+                CollectorDrawerView(viewModel: viewModel)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
             GlassDivider()
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(NativeTheme.accentSoft)
-                        .frame(width: 32, height: 32)
-                    if viewModel.isCleaning {
-                        ProgressView()
-                            .scaleEffect(0.6)
-                    } else {
-                        Image(systemName: "trash")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(NativeTheme.accent)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 2) {
-                    if viewModel.isCleaning {
-                        CollectorBarDeletionStatusView(progressStore: viewModel.deletionProgressStore)
-                    } else if viewModel.collectorItems.isEmpty {
-                        Text("待清理篮子为空")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundColor(NativeTheme.primaryText)
-                        Text("在空间分析、智能清理、重复文件或应用管理中勾选项目，默认先移至废纸篓")
-                            .font(.system(size: 11))
-                            .foregroundColor(NativeTheme.tertiaryText)
-                    } else {
-                        HStack(spacing: 6) {
-                            Text("已选 \(viewModel.collectorItems.count) 项")
-                                .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
-                                .foregroundColor(NativeTheme.primaryText)
-                            Text("·")
-                                .foregroundColor(NativeTheme.tertiaryText)
-                            Text("预计释放 \(ByteFormatting.format(viewModel.collectorTotalBytes))")
-                                .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
-                                .foregroundColor(NativeTheme.accent)
-                        }
-                        Text("默认移至废纸篓，清理后仍可在 Finder 还原")
-                            .font(.system(size: 11))
-                            .foregroundColor(NativeTheme.tertiaryText)
-                    }
-                }
+                summarySection
 
                 Spacer()
 
-                if !viewModel.collectorItems.isEmpty && !viewModel.isCleaning {
+                if canExpandBasket {
+                    Button(action: toggleDrawer) {
+                        HStack(spacing: 4) {
+                            Image(systemName: viewModel.isCollectorDrawerExpanded ? "chevron.down" : "chevron.up")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text(viewModel.isCollectorDrawerExpanded ? "收起清单" : "查看清单")
+                        }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .stroke(viewModel.isCollectorDrawerExpanded ? NativeTheme.accent : Color.clear, lineWidth: 1.3)
+                    )
+                    .help(viewModel.isCollectorDrawerExpanded ? "收起待清理篮子清单" : "展开查看待清理篮子中的所有项目")
+
                     Button("清空") {
-                        viewModel.clearCollector()
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            viewModel.clearCollector()
+                        }
                     }
                     .buttonStyle(SecondaryButtonStyle())
                 }
@@ -73,6 +60,84 @@ struct CollectorBarView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(GlassSurfaceBackground(role: .footerBar))
+        }
+    }
+
+    @ViewBuilder
+    private var summarySection: some View {
+        let content = HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(NativeTheme.accentSoft)
+                    .frame(width: 32, height: 32)
+                if viewModel.isCleaning {
+                    ProgressView()
+                        .scaleEffect(0.6)
+                } else {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(NativeTheme.accent)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                if viewModel.isCleaning {
+                    CollectorBarDeletionStatusView(progressStore: viewModel.deletionProgressStore)
+                } else if viewModel.collectorItems.isEmpty {
+                    Text("待清理篮子为空")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Text("在空间分析、智能清理、重复文件或应用管理中勾选项目，默认先移至废纸篓")
+                        .font(.system(size: 11))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                } else {
+                    HStack(spacing: 6) {
+                        Text("已选 \(viewModel.collectorItems.count) 项")
+                            .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
+                            .foregroundColor(NativeTheme.primaryText)
+                        Text("·")
+                            .foregroundColor(NativeTheme.tertiaryText)
+                        Text("预计释放 \(ByteFormatting.format(viewModel.collectorTotalBytes))")
+                            .font(NativeTheme.monospacedDigit(size: 12.5, weight: .semibold))
+                            .foregroundColor(NativeTheme.accent)
+                        Image(systemName: viewModel.isCollectorDrawerExpanded ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(NativeTheme.secondaryText)
+                            .padding(.leading, 2)
+                    }
+                    Text("默认移至废纸篓，清理后仍可在 Finder 还原")
+                        .font(.system(size: 11))
+                        .foregroundColor(NativeTheme.tertiaryText)
+                }
+            }
+        }
+
+        if canExpandBasket {
+            Button(action: toggleDrawer) {
+                content
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(isHoveringSummary ? NativeTheme.glassSubSurface : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButtonStyle())
+            .padding(.horizontal, -6)
+            .padding(.vertical, -3)
+            .onHover { hovering in
+                isHoveringSummary = hovering
+            }
+            .help(viewModel.isCollectorDrawerExpanded ? "点击收起待清理篮子清单" : "点击查看待清理篮子清单")
+        } else {
+            content
+        }
+    }
+
+    private func toggleDrawer() {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            viewModel.toggleCollectorDrawer()
         }
     }
 }
