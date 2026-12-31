@@ -184,7 +184,7 @@ final class MenuBarMonitorController: NSObject {
 
     @objc private func handleSettings() {
         onShowMainWindow()
-        viewModel.showSettingsSheet = true
+        viewModel.openSettings()
     }
 
     @objc private func handleOpenUpdate() {

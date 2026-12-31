@@ -12,6 +12,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     case duplicates
     case apps
     case history
+    case settings
 
     var id: String { rawValue }
 
@@ -25,6 +26,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .duplicates: return "重复文件"
         case .apps: return "应用与残留"
         case .history: return "清理记录"
+        case .settings: return "设置"
         }
     }
 
@@ -38,6 +40,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .duplicates: return "doc.on.doc"
         case .apps: return "square.grid.2x2"
         case .history: return "clock"
+        case .settings: return "gearshape"
         }
     }
 }
@@ -120,7 +123,6 @@ enum AppSortOrder: String, CaseIterable, Identifiable {
 
 enum ActiveSheet: String, Identifiable {
     case cleanConfirmation
-    case settings
     case update
 
     var id: String { rawValue }
@@ -389,7 +391,7 @@ final class AppViewModel: ObservableObject {
         scheduleAutomaticUpdateCheck()
 
         self.aiAdvisor.onOpenAISettings = { [weak self] in
-            self?.showSettingsSheet = true
+            self?.openSettings()
         }
     }
 
@@ -441,9 +443,11 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    var showSettingsSheet: Bool {
-        get { activeSheet == .settings }
-        set { activeSheet = newValue ? .settings : nil }
+    func openSettings() {
+        if activeSheet != nil {
+            activeSheet = nil
+        }
+        selectedTab = .settings
     }
 
     var showUpdateSheet: Bool {

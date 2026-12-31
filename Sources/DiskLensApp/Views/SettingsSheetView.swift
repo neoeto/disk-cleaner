@@ -20,17 +20,29 @@ struct SettingsSheetView: View {
     private let transparencyPresets: [Int] = [0, 40, 65, 85, 100]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 0) {
+            // Header bar matching other content views
             HStack {
-                Text("DiskLens 偏好设置")
-                    .font(.system(size: 15.5, weight: .semibold))
-                    .foregroundColor(NativeTheme.primaryText)
-                Spacer()
-                Button("完成") {
-                    viewModel.activeSheet = nil
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("设置")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(NativeTheme.primaryText)
+                    Text("配置 AI 文件顾问、毛玻璃外观、菜单栏监控、自动更新与系统权限")
+                        .font(.system(size: 11.5))
+                        .foregroundColor(NativeTheme.secondaryText)
                 }
-                .buttonStyle(PrimaryAccentButtonStyle())
+                Spacer()
+                Text("v\(viewModel.currentAppVersion) · macOS 11.0+")
+                    .font(NativeTheme.monospacedDigit(size: 11))
+                    .foregroundColor(NativeTheme.tertiaryText)
+                Button("GitHub Releases") {
+                    viewModel.openReleasePageInBrowser()
+                }
+                .buttonStyle(SecondaryButtonStyle())
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(GlassSurfaceBackground(role: .headerBar))
 
             GlassDivider()
 
@@ -137,27 +149,12 @@ struct SettingsSheetView: View {
                     }
                     .styleACard(padding: 11)
                 }
-                .padding(.vertical, 1)
-            }
-            .frame(height: 520)
-
-            HStack {
-                Text("DiskLens v\(viewModel.currentAppVersion) · 向下兼容 macOS 11.0+")
-                    .font(.system(size: 11))
-                    .foregroundColor(NativeTheme.tertiaryText)
-                Spacer()
-                Button("GitHub Releases") {
-                    viewModel.openReleasePageInBrowser()
-                }
-                .buttonStyle(PlainButtonStyle())
-                .font(.system(size: 11))
-                .foregroundColor(NativeTheme.accent)
+                .padding(12)
+                .frame(maxWidth: 780, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(16)
-        .frame(width: 500)
-        .background(GlassSurfaceBackground(role: .modalSheet))
-        .background(GlassSheetWindowConfigurator())
+        .background(Color.clear)
     }
 
     private var aiAdvisorSettingsCard: some View {

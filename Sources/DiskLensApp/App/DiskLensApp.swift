@@ -132,6 +132,12 @@ struct DiskLensApp: App {
         .windowStyle(TitleBarWindowStyle())
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appSettings) {
+                Button("设置...") {
+                    viewModel.openSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
             CommandGroup(after: .appInfo) {
                 Button("检查更新...") {
                     viewModel.checkForUpdates(userInitiated: true)

@@ -4,6 +4,8 @@ import SwiftUI
 
 struct MainWindowView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var hoveredTab: SidebarTab?
+    @State private var isHoveringAIButton: Bool = false
 
     var body: some View {
         ZStack {
@@ -72,9 +74,6 @@ struct MainWindowView: View {
             case .cleanConfirmation:
                 CleanConfirmationSheet(viewModel: viewModel)
                     .environment(\.glassAppearance, viewModel.glassAppearance)
-            case .settings:
-                SettingsSheetView(viewModel: viewModel)
-                    .environment(\.glassAppearance, viewModel.glassAppearance)
             case .update:
                 UpdateSheetView(viewModel: viewModel)
                     .environment(\.glassAppearance, viewModel.glassAppearance)
@@ -84,33 +83,7 @@ struct MainWindowView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
-            // Top bar aligned with macOS traffic lights
-            HStack(spacing: 6) {
-                Spacer()
-
-                Button(action: { viewModel.aiAdvisor.togglePanel() }) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13))
-                        .foregroundColor(NativeTheme.accent)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(PlainButtonStyle())
-                .help("展开/收起 AI 文件顾问")
-
-                Button(action: { viewModel.showSettingsSheet = true }) {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 13))
-                        .foregroundColor(NativeTheme.secondaryText)
-                        .frame(width: 24, height: 24)
-                }
-                .buttonStyle(PlainButtonStyle())
-                .help("偏好设置")
-            }
-            .frame(height: 26)
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-
-            // Brand header
+            // Brand header positioned compactly at the top of the sidebar
             HStack(spacing: 9) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -139,22 +112,50 @@ struct MainWindowView: View {
                         .font(.system(size: 10.5))
                         .foregroundColor(NativeTheme.tertiaryText)
                 }
-                Spacer()
+
+                Spacer(minLength: 4)
+
+                Button(action: { viewModel.aiAdvisor.togglePanel() }) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundColor(NativeTheme.accent)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isHoveringAIButton ? NativeTheme.accentSoft : Color.clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(PlainButtonStyle())
+                .onHover { hovering in
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        isHoveringAIButton = hovering
+                    }
+                }
+                .help("展开/收起 AI 文件顾问")
             }
             .padding(.horizontal, 12)
-            .padding(.top, 2)
-            .padding(.bottom, 8)
+            .padding(.top, 8)
+            .padding(.bottom, 10)
 
             VStack(spacing: 3) {
                 ForEach(SidebarTab.allCases) { tab in
                     let selected = (viewModel.selectedTab == tab)
+                    let hovered = (hoveredTab == tab)
+
+                    if tab == .settings {
+                        GlassDivider()
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 5)
+                    }
+
                     Button(action: { viewModel.selectedTab = tab }) {
                         HStack(spacing: 9) {
                             Image(systemName: tab.systemImage)
-                                .font(.system(size: 13, weight: .medium))
+                                .font(.system(size: 13, weight: (selected || hovered) ? .semibold : .medium))
                                 .frame(width: 18)
                             Text(tab.title)
-                                .font(.system(size: 12.5, weight: selected ? .semibold : .regular))
+                                .font(.system(size: 12.5, weight: selected ? .semibold : (hovered ? .medium : .regular)))
                             Spacer()
                         }
                         .foregroundColor(selected ? NativeTheme.accent : NativeTheme.primaryText)
@@ -162,14 +163,33 @@ struct MainWindowView: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(selected ? NativeTheme.accentSoft : Color.clear)
+                                .fill(
+                                    selected
+                                        ? NativeTheme.accentSoft
+                                        : (hovered ? NativeTheme.glassSubSurface : Color.clear)
+                                )
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(selected ? Color.white.opacity(0.14) : Color.clear, lineWidth: 0.8)
+                                .stroke(
+                                    selected
+                                        ? Color.white.opacity(0.14)
+                                        : (hovered ? NativeTheme.glassBorder.opacity(0.65) : Color.clear),
+                                    lineWidth: 0.8
+                                )
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(PlainButtonStyle())
+                    .onHover { isHovering in
+                        withAnimation(.easeOut(duration: 0.12)) {
+                            if isHovering {
+                                hoveredTab = tab
+                            } else if hoveredTab == tab {
+                                hoveredTab = nil
+                            }
+                        }
+                    }
                     .padding(.horizontal, 8)
                 }
             }
@@ -247,6 +267,8 @@ struct MainWindowView: View {
             AppsManagerView(viewModel: viewModel)
         case .history:
             CleanHistoryView(viewModel: viewModel)
+        case .settings:
+            SettingsSheetView(viewModel: viewModel)
         }
     }
 
